@@ -1,0 +1,51 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  password     String
+  name         String
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  chats        Chat[]   @relation("UserChats")
+  sentMessages Message[] @relation("SentMessages")
+  seenMessages Message[] @relation("SeenMessages")
+}
+
+model Chat {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  users     User[]   @relation("UserChats")
+  messages  Message[]
+}
+
+model Message {
+  id          Int        @id @default(autoincrement())
+  text        String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  chatId      Int
+  chat        Chat       @relation(fields: [chatId], references: [id])
+  fromId      Int
+  from        User       @relation("SentMessages", fields: [fromId], references: [id])
+  seenBy      User[]     @relation("SeenMessages")
+  attachments Attachment[]
+}
+
+model Attachment {
+  id         Int      @id @default(autoincrement())
+  fileKey    String   @unique
+  fileName   String
+  fileSize   Int
+  mimeType   String
+  uploadedAt DateTime @default(now())
+  messageId  Int?
+  message    Message? @relation(fields: [messageId], references: [id])
+}

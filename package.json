@@ -3,13 +3,32 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "setup": "npm install && npm run db:up && npm run prisma:generate && npm run prisma:migrate",
+    "dev": "concurrently --names \"DB,APP\" \"npm run db:up:attached\" \"npm run next:dev\"",
+    "start": "docker-compose -f docker-compose.prod.yml up --build -d",
+    "stop": "docker-compose -f docker-compose.prod.yml down",
+    "next:dev": "next dev -p 3000",
+    "next:build": "next build",
+    "next:start": "next start -p 3000",
+    "next:lint": "next lint",
+    "db:up": "docker-compose up -d",
+    "db:up:attached": "docker-compose up",
+    "db:down": "docker-compose down",
+    "db:reset": "docker-compose down -v && docker-compose up -d",
+    "db:logs": "docker-compose logs -f",
+    "db:restart": "docker-compose restart",
+    "prisma:generate": "prisma generate",
+    "prisma:migrate": "prisma migrate dev",
+    "prisma:migrate:deploy": "prisma migrate deploy",
+    "prisma:studio": "prisma studio"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1127.0",
+    "@aws-sdk/s3-request-presigner": "^3.1127.0",
+    "@prisma/adapter-pg": "^7.10.0",
+    "@prisma/client": "^7.10.0",
     "next": "16.3.4",
+    "pg": "^8.23.0",
     "react": "19.2.8",
     "react-dom": "19.2.8"
   },
@@ -18,8 +37,10 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "concurrently": "^10.0.5",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
+    "prisma": "^7.10.0",
     "tailwindcss": "^4",
     "typescript": "^5"
   }
