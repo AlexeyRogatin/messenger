@@ -18,18 +18,19 @@ enum Role {
 }
 
 model User {
-  id           Int       @id @default(autoincrement())
-  email        String    @unique
+  id           Int          @id @default(autoincrement())
+  email        String       @unique
   password     String
   name         String 
-  status       Status    @default(OFFLINE)
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  role         Role      @default(USER)
-  createdChats Chat[]    @relation("ChatCreator")
-  chats        Chat[]    @relation("UserChats")
-  sentMessages Message[] @relation("SentMessages")
-  seenMessages Message[] @relation("SeenMessages")
+  status       Status       @default(OFFLINE)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  role         Role         @default(USER)
+  createdChats Chat[]       @relation("ChatCreator")
+  chats        Chat[]       @relation("UserChats")
+  sentMessages Message[]    @relation("SentMessages")
+  seenMessages Message[]    @relation("SeenMessages")
+  attachments  Attachment[] @relation("UserAttachment")
 }
 
 model Chat {
@@ -64,13 +65,14 @@ model Message {
 }
 
 model Attachment {
-  id         Int      @id @default(autoincrement())
-  fileKey    String   @unique
+  id         Int       @id @default(autoincrement())
+  fileKey    String    @unique
   fileName   String
   fileSize   Int
   mimeType   String
-  uploadedAt DateTime @default(now())
-  messageId  Int?
-  message    Message? @relation(fields: [messageId], references: [id])
-  chats      Chat[]   @relation("ChatIcon")
+  uploadedAt DateTime  @default(now())
+  uploaderId Int
+  uploadedBy User      @relation("UserAttachment", fields: [uploaderId], references: [id])
+  chats      Chat[]    @relation("ChatIcon")
+  messages   Message[]
 }

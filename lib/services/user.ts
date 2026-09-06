@@ -1,4 +1,4 @@
-import { Status, User } from "@prisma/client";
+import { Attachment, Status, User } from "@prisma/client";
 import { comparePassword, hashPassword } from "../auth/auth";
 import { prisma } from "../db/prisma";
 import { CreateUserDto, UpdateUserDto, UserDto } from "./dto/user";
@@ -87,6 +87,25 @@ export async function getUserChats(id: number): Promise<UserChatsDto[]> {
     });
 
     return user.chats;
+  } catch (error) {
+    throw new Error(`Error getting user: ${error}`);
+  }
+}
+
+export async function getUserAttachments(
+  id: number,
+  mimeTypes: string[],
+  exclude: boolean,
+): Promise<Attachment[]> {
+  try {
+    if (exclude) {
+      return await prisma.attachment.findMany({
+        where: { uploaderId: id, NOT: { mimeType: { in: mimeTypes } } },
+      });
+    }
+    return await prisma.attachment.findMany({
+      where: { uploaderId: id, mimeType: { in: mimeTypes } },
+    });
   } catch (error) {
     throw new Error(`Error getting user: ${error}`);
   }
