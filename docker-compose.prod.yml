@@ -9,6 +9,11 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   minio:
     image: minio/minio:latest
@@ -24,10 +29,22 @@ services:
     command: server /data --console-address ":9001"
     restart: unless-stopped
 
+  minio-init:
+    image: minio/mc
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://minio:9000 ${MINIO_ROOT_USER} ${MINIO_ROOT_PASSWORD};
+      mc mb local/my-uploads || true;
+      exit 0;
+      "
+
   app:
     build:
       context: .
       dockerfile: Dockerfile
+      target: runner
     container_name: messenger_app_prod
     ports:
       - "3000:3000"
@@ -39,23 +56,38 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - AWS_REGION=${AWS_REGION}
       - AWS_BUCKET_NAME=${AWS_BUCKET_NAME}
+      - NEXT_PUBLIC_SOCKET_URL=${NEXT_PUBLIC_SOCKET_URL}
     depends_on:
-      - postgres
-      - minio
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
     restart: unless-stopped
 
-  minio-init:
-    image: minio/mc
+  socket:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runner
+    container_name: messenger_socket_prod
+    ports:
+      - "8080:8080"
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=${DATABASE_URL}
+      - AWS_ENDPOINT=${AWS_ENDPOINT}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
+      - AWS_REGION=${AWS_REGION}
+      - AWS_BUCKET_NAME=${AWS_BUCKET_NAME}
+      - SOCKET_PORT=${SOCKET_PORT}
+    command: npm run ws
     depends_on:
-      - minio
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 admin your-secure-password;
-      mc mb local/my-uploads;
-      exit 0;
-      "
-    networks:
-      - default
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    restart: unless-stopped
 
 volumes:
   postgres_data:
