@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { verifyToken } from "@/lib/auth/auth";
 
 export async function proxy(request: NextRequest) {
-  const publicPaths = ["/api/auth/login", "/api/auth/register"];
+  const publicPaths = ["/api/login", "/api/register"];
   if (publicPaths.some((path) => request.nextUrl.pathname.startsWith(path))) {
     return NextResponse.next();
   }
