@@ -1,12 +1,12 @@
-import { getChat } from "@/lib/services/chat";
-import { CreateMessageDto, UpdateMessageDto } from "@/lib/services/dto/message";
+import { getChat } from "../lib/services/chat";
+import { CreateMessageDto, UpdateMessageDto } from "../lib/services/dto/message";
 import {
   createMessage,
   deleteMessage,
   getMessage,
   updateMessage,
-} from "@/lib/services/message";
-import { getOnlineAcquaintedUsersIds, updateUser } from "@/lib/services/user";
+} from "../lib/services/message";
+import { getOnlineAcquaintedUsersIds, updateUser } from "../lib/services/user";
 import { Status } from "@prisma/client";
 import { Server } from "socket.io";
 
