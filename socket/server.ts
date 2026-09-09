@@ -1,7 +1,7 @@
+import "dotenv/config";
 import { Server, Socket } from "socket.io";
 import { createServer } from "http";
 import { verifyToken } from "../lib/auth/auth";
-import dotenv from "dotenv";
 import { Status } from "@prisma/client";
 import {
   changeStatus,
@@ -11,8 +11,6 @@ import {
   sendUserAttaching,
   sendUserTyping,
 } from "./handlers";
-
-dotenv.config();
 
 const httpServer = createServer();
 const io = new Server(httpServer, {
@@ -35,26 +33,32 @@ io.use(async (socket: Socket, next) => {
     socket.data.userId = decoded.userId;
     userMap.set(decoded.userId, socket.id);
     next();
-  } catch {
-    next(new Error("Authentication error: invalid token"));
+  } catch (error) {
+    next(new Error(`Authentication error: ${error}`));
   }
 });
 
 io.on("connection", (socket) => {
   changeStatus(socket.data.userId, Status.ONLINE, io, userMap);
 
-  socket.on("sendMessage", async (data, next) => {
+  socket.on("sendMessage", async (data) => {
     try {
-      sendMessage(socket.data.chatId, socket.data.userId, data, io, userMap);
-      next();
-    } catch {
-      next(new Error("Error creating message"));
+      await sendMessage(
+        socket.data.chatId,
+        socket.data.userId,
+        data,
+        io,
+        userMap,
+      );
+    } catch (error) {
+      console.error("Error creating message:", error);
+      socket.emit("error", { message: "Failed to send message" });
     }
   });
 
-  socket.on("updateMessage", async (data, next) => {
+  socket.on("updateMessage", async (data) => {
     try {
-      editMessage(
+      await editMessage(
         data.messageId,
         socket.data.chatId,
         socket.data.userId,
@@ -62,52 +66,57 @@ io.on("connection", (socket) => {
         io,
         userMap,
       );
-      next();
-    } catch {
-      next(new Error("Error sending typing indicator"));
+    } catch (error) {
+      console.error("Error updating message:", error);
+      socket.emit("error", { message: "Failed to update message" });
     }
   });
 
-  socket.on("deleteMessage", async (data, next) => {
+  socket.on("deleteMessage", async (data) => {
     try {
-      removeMessage(
+      await removeMessage(
         data.messageId,
         socket.data.chatId,
         socket.data.userId,
         io,
         userMap,
       );
-      next();
-    } catch {
-      next(new Error("Error deleting message"));
+    } catch (error) {
+      console.error("Error deleting message:", error);
+      socket.emit("error", { message: "Failed to delete message" });
     }
   });
 
-  socket.on("activeChanged", async (data, next) => {
+  socket.on("activeChanged", async (data) => {
     try {
       const status = data.active ? Status.ONLINE : Status.OFFLINE;
-      changeStatus(socket.data.userId, status, io, userMap);
-      next();
-    } catch {
-      next(new Error("Error updating status"));
+      await changeStatus(socket.data.userId, status, io, userMap);
+    } catch (error) {
+      console.error("Error updating status:", error);
+      socket.emit("error", { message: "Failed to update status" });
     }
   });
 
-  socket.on("userTyping", async (data, next) => {
+  socket.on("userTyping", async (data) => {
     try {
-      sendUserTyping(socket.data.chatId, socket.data.userId, io, userMap);
-      next();
-    } catch {
-      next(new Error("Error sending typing indicator"));
+      await sendUserTyping(socket.data.chatId, socket.data.userId, io, userMap);
+    } catch (error) {
+      console.error("Error sending typing indicator:", error);
+      socket.emit("error", { message: "Failed to send typing indicator" });
     }
   });
 
-  socket.on("userAttaching", async (data, next) => {
+  socket.on("userAttaching", async (data) => {
     try {
-      sendUserAttaching(socket.data.chatId, socket.data.userId, io, userMap);
-      next();
-    } catch {
-      next(new Error("Error sending attaching indicator"));
+      await sendUserAttaching(
+        socket.data.chatId,
+        socket.data.userId,
+        io,
+        userMap,
+      );
+    } catch (error) {
+      console.error("Error sending attaching indicator:", error);
+      socket.emit("error", { message: "Failed to send attaching indicator" });
     }
   });
 
