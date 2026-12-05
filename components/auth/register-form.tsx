@@ -27,8 +27,8 @@ export function RegisterForm() {
       setError("Заполните все поля");
       return;
     }
-    if (password.length < 6) {
-      setError("Пароль должен быть не короче 6 символов");
+    if (password.length < 8) {
+      setError("Пароль должен быть не короче 8 символов");
       return;
     }
     if (password !== confirm) {
@@ -111,7 +111,7 @@ export function RegisterForm() {
               id="password"
               name="password"
               type="password"
-              placeholder="Минимум 6 символов"
+              placeholder="Минимум 8 символов"
               autoComplete="new-password"
               required
               value={password}

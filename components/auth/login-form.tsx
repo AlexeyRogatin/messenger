@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 export function LoginForm() {
   const searchParams = useSearchParams();
   const justRegistered = searchParams.get("registered") === "1";
+  const sessionRevoked = searchParams.get("reason") === "session-revoked";
 
   const [email, setEmail] = useState(() =>
     justRegistered ? (searchParams.get("email") ?? "") : "",
@@ -34,7 +35,7 @@ export function LoginForm() {
     setLoading(true);
     try {
       await apiLogin({ email: email.trim(), password });
-      router.push("/");
+      router.push(searchParams.get("next") || "/chats");
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.status === 401 ? "Неверный email или пароль" : err.message);
@@ -58,6 +59,11 @@ export function LoginForm() {
       {justRegistered && (
         <div className="mx-6 rounded-lg border border-border bg-secondary px-3 py-2 text-sm text-secondary-foreground">
           Аккаунт создан. Теперь войдите в систему.
+        </div>
+      )}
+      {sessionRevoked && (
+        <div className="mx-6 rounded-lg border border-border bg-secondary px-3 py-2 text-sm text-secondary-foreground">
+          Администратор завершил ваши активные сессии. Войдите снова, чтобы продолжить.
         </div>
       )}
 
