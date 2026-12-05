@@ -18,9 +18,9 @@ export async function getUserById(id: number): Promise<UserDto | null> {
   }
 }
 
-export async function getUserWithPassword(email: string): Promise<User> {
+export async function getUserWithPassword(email: string): Promise<User | null> {
   try {
-    const user = await prisma.user.findUniqueOrThrow({
+    const user = await prisma.user.findUnique({
       where: { email },
     });
     return user;
@@ -113,10 +113,13 @@ export async function getUserAttachments(
 
 export async function createUser(user: CreateUserDto): Promise<UserDto> {
   try {
-    const createdUser = prisma.user.create({
+    const createdUser = await prisma.user.create({
       data: user,
+      omit: {
+        password: true,
+      },
     });
-    return { ...createdUser, password: undefined };
+    return createdUser;
   } catch (error) {
     throw new Error(`Error creating user: ${error}`);
   }
@@ -140,7 +143,7 @@ export async function updateUser(id: number, user: UpdateUserDto) {
       }
       user.password = await hashPassword(user.password);
     }
-    prisma.user.update({
+    await prisma.user.update({
       where: { id },
       data: user,
     });

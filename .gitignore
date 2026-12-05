@@ -16,6 +16,14 @@
 # next.js
 /.next/
 /out/
+/dist/
+
+# run helpers
+/ws-node.bat
+/next-dev.bat
+/ws.log
+/next.log
+/dev.log
 
 # production
 /build
