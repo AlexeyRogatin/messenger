@@ -1,10 +1,13 @@
 node_modules
 .next
 dist
-.env
-.env.prod
+.env*
+!.env.example
+!.env.test.example
+!.env.prod.example
 .git
 .gitignore
 README.md
 docker-compose*.yml
 .DS_Store
+/uploads

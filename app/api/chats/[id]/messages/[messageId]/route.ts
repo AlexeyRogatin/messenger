@@ -1,94 +1,88 @@
-import { getChat } from "@/lib/services/chat";
-import {
-  deleteMessage,
-  getMessage,
-  updateMessage,
-} from "@/lib/services/message";
-import { getUserById } from "@/lib/services/user";
 import { NextRequest, NextResponse } from "next/server";
+import { getRequestIp, getRequestUserId } from "@/lib/server/request";
+import { notifySocketMessageDeleted, notifySocketMessageUpdated } from "@/lib/server/socket-admin";
+import { writeAuditLog } from "@/lib/services/audit";
+import { isChatMember } from "@/lib/services/chat";
+import { prisma } from "@/lib/db/prisma";
+import { deleteMessage, updateMessage } from "@/lib/services/message";
 
-export async function PUT(
-  req: NextRequest,
-  { params }: { params: { messageId: string; id: string } },
-) {
+interface RouteContext {
+  params: Promise<{ id: string; messageId: string }>;
+}
+
+async function getRouteIds(context: RouteContext) {
+  const { id, messageId } = await context.params;
+  const chatId = Number(id);
+  const parsedMessageId = Number(messageId);
+  if (!Number.isInteger(chatId) || chatId <= 0 || !Number.isInteger(parsedMessageId) || parsedMessageId <= 0) {
+    return null;
+  }
+  return { chatId, messageId: parsedMessageId };
+}
+
+export async function PATCH(request: NextRequest, context: RouteContext) {
+  const userId = getRequestUserId(request);
+  if (!userId) return NextResponse.json({ error: "Необходима авторизация" }, { status: 401 });
+  const ids = await getRouteIds(context);
+  if (!ids) return NextResponse.json({ error: "Сообщение не найдено" }, { status: 404 });
+  if (!await isChatMember(ids.chatId, userId)) return NextResponse.json({ error: "Нет доступа к чату" }, { status: 403 });
+
   try {
-    const requestHeaders = new Headers(req.headers);
-    const userId = Number(requestHeaders.get("x-user-id"));
-
-    if (!userId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const chat = await getChat(Number(params.id));
-
-    if (chat.users.every((user) => user.id !== userId)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const message = await getMessage(Number(params.messageId));
-
-    if (message.fromId !== userId || message.chatId !== Number(params.id)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const body = await req.json();
-
-    await updateMessage(Number(params.messageId), body);
-
-    return NextResponse.json({ body }, { status: 200 });
+    const body = await request.json();
+    const previous = await prisma.message.findFirst({ where: { id: ids.messageId, chatId: ids.chatId }, include: { attachments: { select: { id: true, fileName: true } } } });
+    const attachmentIds = body.attachments === undefined ? undefined : Array.isArray(body.attachments) ? body.attachments.map(Number) : null;
+    if (attachmentIds === null) return NextResponse.json({ error: "Некорректный список вложений" }, { status: 400 });
+    const message = await updateMessage(ids.messageId, userId, ids.chatId, { text: String(body.text ?? ""), attachments: attachmentIds });
+    await writeAuditLog({
+      actorId: userId,
+      source: "USER",
+      action: "message.edited",
+      entity: "Message",
+      entityId: message.id,
+      ipAddress: getRequestIp(request),
+      metadata: {
+        chatId: ids.chatId,
+        fromId: message.fromId,
+        textLength: message.text.length,
+        textPreview: message.text.slice(0, 200),
+        changes: { text: { old: previous?.text ?? "", new: message.text }, attachments: { old: previous?.attachments.map((item) => ({ id: item.id, fileName: item.fileName })) ?? [], new: message.attachments.map((item) => ({ id: item.id, fileName: item.fileName })) } },
+      },
+    });
+    await notifySocketMessageUpdated(ids.chatId, message);
+    return NextResponse.json({ message });
   } catch (error) {
-    console.error("Error updating message:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось изменить сообщение" }, { status: 400 });
   }
 }
 
-export async function DELETE(
-  req: NextRequest,
-  { params }: { params: { id: string; chatId: string } },
-) {
+export async function DELETE(request: NextRequest, context: RouteContext) {
+  const userId = getRequestUserId(request);
+  if (!userId) return NextResponse.json({ error: "Необходима авторизация" }, { status: 401 });
+  const ids = await getRouteIds(context);
+  if (!ids) return NextResponse.json({ error: "Сообщение не найдено" }, { status: 404 });
+  if (!await isChatMember(ids.chatId, userId)) return NextResponse.json({ error: "Нет доступа к чату" }, { status: 403 });
+
   try {
-    const requestHeaders = new Headers(req.headers);
-    const userId = Number(requestHeaders.get("x-user-id"));
-
-    if (!userId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const user = await getUserById(userId);
-
-    if (!user) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
-    }
-
-    const chat = await getChat(Number(params.chatId));
-
-    if (
-      chat.users.every((user) => user.id !== userId) &&
-      user.role !== "ADMIN"
-    ) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const message = await getMessage(Number(params.id));
-
-    if (
-      (message.fromId !== userId || message.chatId !== Number(params.chatId)) &&
-      user.role !== "ADMIN"
-    ) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    await deleteMessage(Number(params.id));
-
-    return NextResponse.json({ success: true }, { status: 200 });
+    const message = await deleteMessage(ids.messageId, userId, ids.chatId);
+    await writeAuditLog({
+      actorId: userId,
+      source: "USER",
+      action: "message.deleted",
+      entity: "Message",
+      entityId: message.id,
+      ipAddress: getRequestIp(request),
+      metadata: {
+        chatId: ids.chatId,
+        fromId: userId,
+        textLength: message.text.length,
+        textPreview: message.text.slice(0, 200),
+        attachmentCount: message.attachments.length,
+        attachments: message.attachments.map(({ id, fileName, fileSize, mimeType }) => ({ id, fileName, fileSize, mimeType })),
+      },
+    });
+    await notifySocketMessageDeleted(ids.chatId, message.id);
+    return NextResponse.json({ success: true });
   } catch (error) {
-    console.error("Error deleting message:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось удалить сообщение" }, { status: 400 });
   }
 }

@@ -1,5 +1,7 @@
 generator client {
-  provider = "prisma-client-js"
+  provider     = "prisma-client"
+  output       = "../generated/prisma"
+  moduleFormat = "cjs"
 }
 
 datasource db {
@@ -17,34 +19,94 @@ enum Role {
   ADMIN
 }
 
+enum ChatVisibility {
+  PUBLIC
+  PRIVATE
+}
+
+enum ChatKind {
+  GROUP
+  DIRECT
+}
+
+enum ChatMemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum RequestStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
 model User {
-  id           Int          @id @default(autoincrement())
-  email        String       @unique
-  password     String
-  name         String 
-  status       Status       @default(OFFLINE)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  role         Role         @default(USER)
-  createdChats Chat[]       @relation("ChatCreator")
-  chats        Chat[]       @relation("UserChats")
-  sentMessages Message[]    @relation("SentMessages")
-  seenMessages Message[]    @relation("SeenMessages")
-  attachments  Attachment[] @relation("UserAttachment")
+  id                     Int            @id @default(autoincrement())
+  email                  String         @unique
+  password               String
+  name                   String
+  avatarId               Int?           @unique
+  avatar                 Attachment?    @relation("UserAvatar", fields: [avatarId], references: [id], onDelete: SetNull)
+  status                 Status         @default(OFFLINE)
+  lastSeenAt             DateTime?
+  sessionVersion         Int            @default(0)
+  isBanned               Boolean        @default(false)
+  bannedAt               DateTime?
+  bannedReason           String?
+  createdAt              DateTime       @default(now())
+  updatedAt              DateTime       @updatedAt
+  role                   Role           @default(USER)
+  createdChats           Chat[]         @relation("ChatCreator")
+  memberships            ChatMember[]
+  sentMessages           Message[]      @relation("SentMessages")
+  seenMessages           Message[]      @relation("SeenMessages")
+  messageReactions       MessageReaction[]
+  attachments            Attachment[]   @relation("UserAttachment")
+  friendRequestsSent     FriendRequest[] @relation("FriendRequestSender")
+  friendRequestsReceived FriendRequest[] @relation("FriendRequestReceiver")
+  friendshipsInitiated   Friendship[]   @relation("FriendshipUser")
+  friendshipsReceived    Friendship[]   @relation("FriendshipFriend")
+  chatInvitesSent        ChatInvite[]   @relation("ChatInviteSender")
+  chatInvitesReceived    ChatInvite[]   @relation("ChatInviteRecipient")
+  auditLogs              AuditLog[]     @relation("AuditActor")
+  addedMembers           ChatMember[]   @relation("MemberAddedBy")
 }
 
 model Chat {
-  id          Int         @id @default(autoincrement())
-  name        String?  
+  id          Int            @id @default(autoincrement())
+  name        String?
   description String?
   iconId      Int?
-  icon        Attachment? @relation("ChatIcon", fields: [iconId], references: [id], onDelete: SetNull)
+  icon        Attachment?    @relation("ChatIcon", fields: [iconId], references: [id], onDelete: SetNull)
   creatorId   Int
-  createdBy   User        @relation("ChatCreator", fields: [creatorId], references: [id], onDelete: NoAction)
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  users       User[]      @relation("UserChats")
+  createdBy   User           @relation("ChatCreator", fields: [creatorId], references: [id], onDelete: NoAction)
+  visibility  ChatVisibility @default(PRIVATE)
+  kind        ChatKind       @default(GROUP)
+  directKey   String?        @unique
+  inviteCode  String?        @unique
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  members     ChatMember[]
   messages    Message[]
+  invites     ChatInvite[]
+
+  @@index([visibility, createdAt])
+}
+
+model ChatMember {
+  id        Int            @id @default(autoincrement())
+  chatId    Int
+  userId    Int
+  role      ChatMemberRole @default(MEMBER)
+  joinedAt  DateTime       @default(now())
+  addedById Int?
+  chat      Chat           @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addedBy   User?          @relation("MemberAddedBy", fields: [addedById], references: [id], onDelete: SetNull)
+
+  @@unique([chatId, userId])
+  @@index([userId, joinedAt])
 }
 
 model Message {
@@ -52,16 +114,19 @@ model Message {
   text        String
   createdAt   DateTime     @default(now())
   updatedAt   DateTime     @updatedAt
+  editedAt    DateTime?
+  isSystem    Boolean      @default(false)
+  systemEvent Json?
   chatId      Int
-  chat        Chat         @relation(fields: [chatId], references: [id])
+  chat        Chat         @relation(fields: [chatId], references: [id], onDelete: Cascade)
   fromId      Int
-  from        User         @relation("SentMessages", fields: [fromId], references: [id])
+  from        User         @relation("SentMessages", fields: [fromId], references: [id], onDelete: Restrict)
   seenBy      User[]       @relation("SeenMessages")
   attachments Attachment[]
+  reactions    MessageReaction[]
 
-  @@index([chatId])
+  @@index([chatId, createdAt])
   @@index([fromId])
-  @@index([createdAt])
 }
 
 model Attachment {
@@ -71,8 +136,84 @@ model Attachment {
   fileSize   Int
   mimeType   String
   uploadedAt DateTime  @default(now())
+  isUploaded Boolean   @default(true)
+  uploadExpiresAt DateTime?
   uploaderId Int
-  uploadedBy User      @relation("UserAttachment", fields: [uploaderId], references: [id])
+  uploadedBy User      @relation("UserAttachment", fields: [uploaderId], references: [id], onDelete: Restrict)
   chats      Chat[]    @relation("ChatIcon")
+  avatarFor  User?     @relation("UserAvatar")
   messages   Message[]
+}
+
+model FriendRequest {
+  id         Int           @id @default(autoincrement())
+  senderId   Int
+  receiverId Int
+  status     RequestStatus @default(PENDING)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  sender     User          @relation("FriendRequestSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver   User          @relation("FriendRequestReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+  @@index([receiverId, status, createdAt])
+  @@index([senderId, status, createdAt])
+}
+
+model Friendship {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  friendId  Int
+  createdAt DateTime @default(now())
+  user      User     @relation("FriendshipUser", fields: [userId], references: [id], onDelete: Cascade)
+  friend    User     @relation("FriendshipFriend", fields: [friendId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, friendId])
+  @@index([friendId])
+}
+
+model ChatInvite {
+  id         Int           @id @default(autoincrement())
+  chatId     Int
+  inviterId  Int
+  inviteeId  Int
+  status     RequestStatus @default(PENDING)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  chat       Chat          @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  inviter    User          @relation("ChatInviteSender", fields: [inviterId], references: [id], onDelete: Cascade)
+  invitee    User          @relation("ChatInviteRecipient", fields: [inviteeId], references: [id], onDelete: Cascade)
+
+  @@unique([chatId, inviteeId])
+  @@index([inviteeId, status, createdAt])
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  actorId   Int?
+  source    String
+  action    String
+  entity    String?
+  entityId  String?
+  metadata  Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+  actor     User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+}
+
+model MessageReaction {
+  id        Int      @id @default(autoincrement())
+  messageId Int
+  userId    Int
+  emoji     String   @db.VarChar(16)
+  createdAt DateTime @default(now())
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, userId, emoji])
+  @@index([userId])
 }

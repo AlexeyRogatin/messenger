@@ -1,0 +1,2 @@
+ALTER TABLE "Message" ADD COLUMN "isSystem" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Message" ADD COLUMN "systemEvent" JSONB;

@@ -1,54 +1,14 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { Prisma, PrismaClient } from "@prisma/client";
+import "../env-loader.mjs";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { Pool } from "pg";
+import { PrismaClient } from "../../generated/prisma/client";
 
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+const connectionString = process.env.DATABASE_URL;
+
+if (!connectionString) throw new Error("DATABASE_URL is not configured");
+
+export const prisma = globalForPrisma.prisma ?? new PrismaClient({
+  adapter: new PrismaPg({ connectionString }),
 });
 
-const adapter = new PrismaPg(pool);
-
-const globalForPrisma = global as unknown as { prisma: PrismaClient };
-
-const prismaClient = globalForPrisma.prisma || new PrismaClient({ adapter });
-
-export const prisma = prismaClient.$extends(
-  Prisma.defineExtension({
-    name: "fuzzySearchExtension",
-    model: {
-      $allModels: {
-        async fuzzySearch<T, A>(
-          this: T,
-          args: {
-            query: string;
-            fields: (keyof Prisma.Payload<T, "findMany">["scalars"])[];
-            take?: number;
-            skip?: number;
-          },
-        ): Promise<Prisma.Result<T, A, "findMany">> {
-          const { query, fields } = args;
-          const context = Prisma.getExtensionContext(this);
-
-          if (!query) {
-            return (context as any).findMany();
-          }
-
-          const searchWords = query.split(/\s+/).filter(Boolean);
-
-          return (context as any).findMany({
-            where: {
-              AND: searchWords.map((word) => ({
-                OR: fields.map((field) => ({
-                  [field]: { contains: word, mode: "insensitive" },
-                })),
-              })),
-            },
-            take: args.take,
-            skip: args.skip,
-          });
-        },
-      },
-    },
-  }),
-);
+if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;

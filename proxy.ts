@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { verifyToken } from "@/lib/auth/auth";
+import { prisma } from "@/lib/db/prisma";
 
 export async function proxy(request: NextRequest) {
-  const publicPaths = ["/api/login", "/api/register"];
-  if (publicPaths.some((path) => request.nextUrl.pathname.startsWith(path))) {
+  const publicPaths = new Set(["/api/login", "/api/register"]);
+  if (publicPaths.has(request.nextUrl.pathname)) {
     return NextResponse.next();
   }
 
@@ -16,6 +17,10 @@ export async function proxy(request: NextRequest) {
 
     try {
       const decoded = await verifyToken(token);
+      const account = await prisma.user.findUnique({ where: { id: decoded.userId }, select: { sessionVersion: true, isBanned: true } });
+      if (!account || account.isBanned || account.sessionVersion !== decoded.sessionVersion) {
+        return NextResponse.json({ error: account?.isBanned ? "Аккаунт заблокирован" : "Сессия завершена" }, { status: 401 });
+      }
       const requestHeaders = new Headers(request.headers);
       requestHeaders.set("x-user-id", String(decoded.userId));
       return NextResponse.next({

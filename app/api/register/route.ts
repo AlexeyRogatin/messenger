@@ -1,35 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
 import { hashPassword } from "@/lib/auth/auth";
 import { createUser, getUserWithPassword } from "@/lib/services/user";
+import { getRequestIp } from "@/lib/server/request";
+import { writeAuditLog } from "@/lib/services/audit";
 
-export async function POST(req: NextRequest) {
+export async function POST(request: NextRequest) {
   try {
-    const { email, password, name } = await req.json();
+    const body = await request.json();
+    const name = String(body.name ?? "").trim();
+    const email = String(body.email ?? "").trim().toLowerCase();
+    const password = String(body.password ?? "");
 
-    if (!email || !password || !name) {
-      return NextResponse.json({ error: "Missing fields" }, { status: 400 });
+    if (!name || !email || !password) {
+      return NextResponse.json({ error: "Заполните все поля" }, { status: 400 });
+    }
+    if (name.length > 50 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return NextResponse.json({ error: "Проверьте имя и email" }, { status: 400 });
+    }
+    if (password.length < 8) {
+      return NextResponse.json({ error: "Пароль должен содержать минимум 8 символов" }, { status: 400 });
+    }
+    if (await getUserWithPassword(email)) {
+      return NextResponse.json({ error: "Этот email уже зарегистрирован" }, { status: 409 });
     }
 
-    const existingUser = await getUserWithPassword(email);
-    if (existingUser) {
-      return NextResponse.json(
-        { error: "Email already registered" },
-        { status: 409 },
-      );
-    }
-
-    const hashedPassword = await hashPassword(password);
-    const user = await createUser({ email, password: hashedPassword, name });
-
-    return NextResponse.json(
-      { user: { id: user.id, email, name } },
-      { status: 201 },
-    );
-  } catch (error) {
-    console.error("Registration error:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 },
-    );
+    const user = await createUser({ email, name, password: await hashPassword(password) });
+    await writeAuditLog({
+      actorId: user.id,
+      source: "USER",
+      action: "auth.register",
+      entity: "User",
+      entityId: user.id,
+      ipAddress: getRequestIp(request),
+    });
+    return NextResponse.json({ user }, { status: 201 });
+  } catch {
+    return NextResponse.json({ error: "Не удалось создать аккаунт" }, { status: 500 });
   }
 }

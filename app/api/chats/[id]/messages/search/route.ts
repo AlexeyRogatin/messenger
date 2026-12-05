@@ -1,34 +1,22 @@
-import { getChat, getChatMessages } from "@/lib/services/chat";
 import { NextRequest, NextResponse } from "next/server";
+import { isChatMember } from "@/lib/services/chat";
+import { prisma } from "@/lib/db/prisma";
+import { getRequestUserId } from "@/lib/server/request";
+import { messageInclude } from "@/lib/services/message";
 
-export async function POST(
-  req: NextRequest,
-  { params }: { params: { id: string } },
-) {
-  try {
-    const requestHeaders = new Headers(req.headers);
-    const userId = Number(requestHeaders.get("x-user-id"));
-
-    if (!userId) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const chat = await getChat(Number(params.id));
-
-    if (chat.users.every((user) => user.id !== userId)) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const body = await req.json();
-
-    const messages = getChatMessages(Number(params.id), body.show, body.page);
-
-    return NextResponse.json({ messages }, { status: 200 });
-  } catch (error) {
-    console.error("Error searching messages:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 },
-    );
-  }
+export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
+  const userId = getRequestUserId(request);
+  if (!userId) return NextResponse.json({ error: "Необходима авторизация" }, { status: 401 });
+  const { id } = await context.params;
+  const chatId = Number(id);
+  if (!await isChatMember(chatId, userId)) return NextResponse.json({ error: "Нет доступа к чату" }, { status: 403 });
+  const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
+  if (query.length < 2) return NextResponse.json({ messages: [] });
+  const messages = await prisma.message.findMany({
+    where: { chatId, text: { contains: query, mode: "insensitive" } },
+    take: 30,
+    orderBy: { createdAt: "desc" },
+    include: messageInclude,
+  });
+  return NextResponse.json({ messages: messages.reverse() });
 }
