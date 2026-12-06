@@ -1,6 +1,6 @@
 export type PresenceStatus = "OFFLINE" | "ONLINE" | "AWAY";
 export type UserRole = "USER" | "ADMIN";
-export type ChatVisibility = "PUBLIC" | "PRIVATE";
+export type ChatVisibility = "PUBLIC" | "PRIVATE" | "REQUEST";
 export type ChatKind = "GROUP" | "DIRECT";
 export type ChatMemberRole = "OWNER" | "ADMIN" | "MEMBER";
 export type RequestStatus = "PENDING" | "ACCEPTED" | "DECLINED";
@@ -117,6 +117,13 @@ export interface ChatInviteDto {
   createdAt: string | Date;
   chat: Pick<ChatDto, "id" | "name" | "visibility" | "icon">;
   inviter: Pick<UserDto, "id" | "name">;
+}
+
+export interface ChatJoinRequestDto {
+  id: number;
+  status: RequestStatus;
+  createdAt: string | Date;
+  user: Pick<UserDto, "id" | "name" | "email" | "status" | "avatarId" | "avatar">;
 }
 
 export interface AuditLogDto {

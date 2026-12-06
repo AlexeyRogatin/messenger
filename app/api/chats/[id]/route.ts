@@ -54,14 +54,14 @@ export async function PATCH(request: NextRequest, context: RouteContext) {
       if (!attachment) return NextResponse.json({ error: "Аватар должен быть загруженным изображением, принадлежащим вам" }, { status: 400 });
     }
   }
-  const input: { name?: string; description?: string | null; visibility?: "PUBLIC" | "PRIVATE" } = {};
+  const input: { name?: string; description?: string | null; visibility?: "PUBLIC" | "PRIVATE" | "REQUEST" } = {};
   if (typeof body.name === "string") {
     const name = body.name.trim();
     if (!name || name.length > 80) return NextResponse.json({ error: "Название должно содержать от 1 до 80 символов" }, { status: 400 });
     input.name = name;
   }
   if (typeof body.description === "string" || body.description === null) input.description = body.description;
-  if (body.visibility === "PUBLIC" || body.visibility === "PRIVATE") input.visibility = body.visibility;
+  if (body.visibility === "PUBLIC" || body.visibility === "PRIVATE" || body.visibility === "REQUEST") input.visibility = body.visibility;
   const previous = await prisma.chat.findUnique({ where: { id: chatId }, select: { name: true, description: true, visibility: true, icon: { select: { id: true, fileName: true, mimeType: true, fileSize: true } } } });
   if (Object.keys(input).length) await updateChat(chatId, input);
   if (hasIconUpdate) await setChatAvatar(chatId, userId, iconAttachmentId ?? null);

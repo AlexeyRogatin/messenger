@@ -86,7 +86,7 @@ export async function createUser(input: {
 
 export async function updateUserProfile(
   id: number,
-  input: { name?: string; status?: Status; avatarAttachmentId?: number | null },
+  input: { name?: string; avatarAttachmentId?: number | null },
 ) {
   const previous = await prisma.user.findUnique({ where: { id }, select: { avatarId: true } });
   if (!previous) throw new Error("Пользователь не найден");
@@ -111,7 +111,6 @@ export async function updateUserProfile(
     where: { id },
     data: {
       name: input.name,
-      status: input.status,
       ...(input.avatarAttachmentId !== undefined ? { avatarId: input.avatarAttachmentId } : {}),
     },
     select: publicUserSelect,

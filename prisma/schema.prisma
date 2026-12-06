@@ -22,6 +22,7 @@ enum Role {
 enum ChatVisibility {
   PUBLIC
   PRIVATE
+  REQUEST
 }
 
 enum ChatKind {
@@ -69,6 +70,7 @@ model User {
   friendshipsReceived    Friendship[]   @relation("FriendshipFriend")
   chatInvitesSent        ChatInvite[]   @relation("ChatInviteSender")
   chatInvitesReceived    ChatInvite[]   @relation("ChatInviteRecipient")
+  chatJoinRequests       ChatJoinRequest[]
   auditLogs              AuditLog[]     @relation("AuditActor")
   addedMembers           ChatMember[]   @relation("MemberAddedBy")
 }
@@ -90,6 +92,7 @@ model Chat {
   members     ChatMember[]
   messages    Message[]
   invites     ChatInvite[]
+  joinRequests ChatJoinRequest[]
 
   @@index([visibility, createdAt])
 }
@@ -216,4 +219,20 @@ model MessageReaction {
 
   @@unique([messageId, userId, emoji])
   @@index([userId])
+}
+
+
+model ChatJoinRequest {
+  id        Int           @id @default(autoincrement())
+  chatId    Int
+  userId    Int
+  status    RequestStatus @default(PENDING)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  chat      Chat          @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([chatId, userId])
+  @@index([chatId, status, createdAt])
+  @@index([userId, status, createdAt])
 }

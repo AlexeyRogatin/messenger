@@ -57,7 +57,7 @@ export async function getUserChats(userId: number) {
 export async function discoverPublicChats(userId: number, query = "") {
   return prisma.chat.findMany({
     where: {
-      visibility: ChatVisibility.PUBLIC,
+      visibility: { in: [ChatVisibility.PUBLIC, ChatVisibility.REQUEST] },
       kind: ChatKind.GROUP,
       members: { none: { userId } },
       ...(query.trim() ? { name: { contains: query.trim(), mode: "insensitive" as const } } : {}),
@@ -66,6 +66,7 @@ export async function discoverPublicChats(userId: number, query = "") {
       icon: { select: { id: true, fileName: true, fileSize: true, mimeType: true, uploadedAt: true } },
       _count: { select: { members: true, messages: true } },
       createdBy: { select: { id: true, name: true } },
+      joinRequests: { where: { userId }, select: { status: true }, take: 1 },
     },
     take: 50,
     orderBy: { updatedAt: "desc" },
@@ -83,7 +84,7 @@ export async function createChat(
       description: input.description?.trim() || null,
       visibility,
       kind: ChatKind.GROUP,
-      inviteCode: visibility === ChatVisibility.PUBLIC ? randomBytes(9).toString("base64url") : null,
+      inviteCode: randomBytes(18).toString("base64url"),
       creatorId: userId,
       members: {
         create: { userId, role: ChatMemberRole.OWNER },
@@ -138,11 +139,9 @@ export async function updateChat(
   const current = await prisma.chat.findUnique({ where: { id: chatId }, select: { inviteCode: true, kind: true } });
   if (!current) throw new Error("Чат не найден");
   if (current.kind === ChatKind.DIRECT && input.visibility !== undefined) throw new Error("Тип доступа личного диалога нельзя изменить");
-  const inviteCode = input.visibility === ChatVisibility.PUBLIC
-    ? current.inviteCode ?? randomBytes(9).toString("base64url")
-    : input.visibility === ChatVisibility.PRIVATE
-      ? null
-      : undefined;
+  const inviteCode = current.kind === ChatKind.GROUP
+    ? current.inviteCode ?? randomBytes(18).toString("base64url")
+    : undefined;
   return prisma.chat.update({
     where: { id: chatId },
     data: {
@@ -206,54 +205,155 @@ export async function setChatAvatar(chatId: number, userId: number, attachmentId
   return chat;
 }
 
-export async function joinPublicChat(chatId: number, userId: number) {
-  const chat = await prisma.chat.findUnique({ where: { id: chatId } });
-  if (!chat || chat.kind !== ChatKind.GROUP || chat.visibility !== ChatVisibility.PUBLIC) throw new Error("Открытый чат не найден");
-  return prisma.chatMember.upsert({
-    where: { chatId_userId: { chatId, userId } },
-    create: { chatId, userId, addedById: userId },
-    update: {},
+export async function requestToJoinChat(chatId: number, userId: number) {
+  const chat = await prisma.chat.findUnique({
+    where: { id: chatId },
+    select: { id: true, kind: true, visibility: true, creatorId: true },
   });
+  if (!chat || chat.kind !== ChatKind.GROUP || chat.visibility === ChatVisibility.PRIVATE) {
+    throw new Error("Чат не найден или доступен только по приглашению");
+  }
+
+  const currentMembership = await prisma.chatMember.findUnique({
+    where: { chatId_userId: { chatId, userId } },
+  });
+  if (currentMembership) return { joined: true as const, alreadyMember: true, membership: currentMembership, request: null };
+
+  if (chat.visibility === ChatVisibility.PUBLIC) {
+    const membership = await prisma.chatMember.upsert({
+      where: { chatId_userId: { chatId, userId } },
+      create: { chatId, userId, addedById: userId },
+      update: {},
+    });
+    return { joined: true as const, alreadyMember: false, membership, request: null };
+  }
+
+  const request = await prisma.chatJoinRequest.upsert({
+    where: { chatId_userId: { chatId, userId } },
+    create: { chatId, userId, status: RequestStatus.PENDING },
+    update: { status: RequestStatus.PENDING, createdAt: new Date() },
+    include: { user: { select: { id: true, name: true, email: true, status: true, avatarId: true, avatar: { select: { id: true, fileName: true, fileSize: true, mimeType: true, uploadedAt: true } } } } },
+  });
+  return { joined: false as const, alreadyMember: false, membership: null, request };
 }
 
 export async function joinChatByCode(code: string, userId: number) {
   const chat = await prisma.chat.findUnique({ where: { inviteCode: code } });
-  if (!chat || chat.kind !== ChatKind.GROUP || chat.visibility !== ChatVisibility.PUBLIC) throw new Error("Ссылка-приглашение недействительна");
-  return prisma.chatMember.upsert({
+  if (!chat || chat.kind !== ChatKind.GROUP) throw new Error("Ссылка-приглашение недействительна");
+
+  if (chat.visibility === ChatVisibility.REQUEST) {
+    return requestToJoinChat(chat.id, userId);
+  }
+
+  const existingMembership = await prisma.chatMember.findUnique({
+    where: { chatId_userId: { chatId: chat.id, userId } },
+  });
+  if (existingMembership) {
+    return { joined: true as const, alreadyMember: true, membership: existingMembership, request: null };
+  }
+  const membership = await prisma.chatMember.upsert({
     where: { chatId_userId: { chatId: chat.id, userId } },
     create: { chatId: chat.id, userId, addedById: userId },
     update: {},
   });
+  return { joined: true as const, alreadyMember: false, membership, request: null };
 }
 
 export async function createChatInvite(chatId: number, inviterId: number, inviteeId: number) {
   if (inviterId === inviteeId) throw new Error("Нельзя пригласить самого себя");
-  const chat = await prisma.chat.findUnique({ where: { id: chatId }, select: { kind: true } });
+  const chat = await prisma.chat.findUnique({
+    where: { id: chatId },
+    select: { kind: true, visibility: true },
+  });
   if (!chat) throw new Error("Чат не найден");
   if (chat.kind === ChatKind.DIRECT) throw new Error("Для группового общения создайте отдельный чат");
-  const [membership, friendship, alreadyMember] = await Promise.all([
+
+  const [membership, friendship, alreadyMember, existingInvite] = await Promise.all([
     prisma.chatMember.findUnique({ where: { chatId_userId: { chatId, userId: inviterId } } }),
     prisma.friendship.findUnique({ where: { userId_friendId: { userId: inviterId, friendId: inviteeId } } }),
     prisma.chatMember.findUnique({ where: { chatId_userId: { chatId, userId: inviteeId } } }),
+    prisma.chatInvite.findUnique({ where: { chatId_inviteeId: { chatId, inviteeId } } }),
   ]);
   if (!membership) throw new Error("Приглашать могут только участники чата");
   if (alreadyMember) throw new Error("Пользователь уже состоит в чате");
 
-  if (friendship) {
-    await prisma.chatMember.create({ data: { chatId, userId: inviteeId, addedById: inviterId } });
-    return { added: true, invite: null };
+  const instantJoin = chat.visibility !== ChatVisibility.REQUEST && (
+    Boolean(friendship) ||
+    chat.visibility === ChatVisibility.PUBLIC ||
+    existingInvite?.status === RequestStatus.PENDING ||
+    existingInvite?.status === RequestStatus.ACCEPTED
+  );
+
+  if (instantJoin) {
+    const added = await prisma.$transaction(async (transaction) => {
+      const member = await transaction.chatMember.upsert({
+        where: { chatId_userId: { chatId, userId: inviteeId } },
+        create: { chatId, userId: inviteeId, addedById: inviterId },
+        update: {},
+      });
+      if (existingInvite?.status === RequestStatus.PENDING) {
+        await transaction.chatInvite.update({
+          where: { id: existingInvite.id },
+          data: { status: RequestStatus.ACCEPTED },
+        });
+      }
+      return member;
+    });
+    return { added: true, membership: added, invite: null };
   }
 
   const invite = await prisma.chatInvite.upsert({
     where: { chatId_inviteeId: { chatId, inviteeId } },
     create: { chatId, inviterId, inviteeId },
-    update: { inviterId, status: RequestStatus.PENDING },
+    update: { inviterId, status: RequestStatus.PENDING, createdAt: new Date() },
     include: {
       chat: { select: { id: true, name: true, visibility: true, icon: { select: { id: true, fileName: true, fileSize: true, mimeType: true, uploadedAt: true } } } },
       inviter: { select: { id: true, name: true } },
     },
   });
-  return { added: false, invite };
+  return { added: false, membership: null, invite };
+}
+
+export async function getChatJoinRequests(chatId: number, creatorId: number) {
+  const chat = await prisma.chat.findUnique({
+    where: { id: chatId },
+    select: { creatorId: true, kind: true, visibility: true },
+  });
+  if (!chat || chat.creatorId !== creatorId || chat.kind !== ChatKind.GROUP || chat.visibility !== ChatVisibility.REQUEST) {
+    throw new Error("Нет доступа к заявкам этого чата");
+  }
+  return prisma.chatJoinRequest.findMany({
+    where: { chatId, status: RequestStatus.PENDING },
+    include: {
+      user: { select: { id: true, name: true, email: true, status: true, avatarId: true, avatar: { select: { id: true, fileName: true, fileSize: true, mimeType: true, uploadedAt: true } } } },
+    },
+    orderBy: { createdAt: "asc" },
+  });
+}
+
+export async function resolveChatJoinRequest(requestId: number, creatorId: number, accepted: boolean) {
+  const request = await prisma.chatJoinRequest.findUnique({
+    where: { id: requestId },
+    include: { chat: { select: { id: true, creatorId: true, visibility: true } } },
+  });
+  if (!request || request.chat.creatorId !== creatorId || request.chat.visibility !== ChatVisibility.REQUEST || request.status !== RequestStatus.PENDING) {
+    throw new Error("Заявка не найдена или уже обработана");
+  }
+
+  return prisma.$transaction(async (transaction) => {
+    await transaction.chatJoinRequest.update({
+      where: { id: requestId },
+      data: { status: accepted ? RequestStatus.ACCEPTED : RequestStatus.DECLINED },
+    });
+    if (accepted) {
+      return transaction.chatMember.upsert({
+        where: { chatId_userId: { chatId: request.chatId, userId: request.userId } },
+        create: { chatId: request.chatId, userId: request.userId, addedById: creatorId },
+        update: {},
+      });
+    }
+    return null;
+  });
 }
 
 export async function getChatInvites(userId: number) {
@@ -268,16 +368,27 @@ export async function getChatInvites(userId: number) {
 }
 
 export async function resolveChatInvite(inviteId: number, userId: number, accepted: boolean) {
-  const invite = await prisma.chatInvite.findUnique({ where: { id: inviteId } });
+  const invite = await prisma.chatInvite.findUnique({
+    where: { id: inviteId },
+    include: { chat: { select: { visibility: true } } },
+  });
   if (!invite || invite.inviteeId !== userId || invite.status !== RequestStatus.PENDING) {
     throw new Error("Приглашение не найдено");
   }
+
+  const requiresApproval = accepted && invite.chat.visibility === ChatVisibility.REQUEST;
   await prisma.$transaction(async (transaction) => {
     await transaction.chatInvite.update({
       where: { id: inviteId },
       data: { status: accepted ? RequestStatus.ACCEPTED : RequestStatus.DECLINED },
     });
-    if (accepted) {
+    if (accepted && requiresApproval) {
+      await transaction.chatJoinRequest.upsert({
+        where: { chatId_userId: { chatId: invite.chatId, userId } },
+        create: { chatId: invite.chatId, userId, status: RequestStatus.PENDING },
+        update: { status: RequestStatus.PENDING, createdAt: new Date() },
+      });
+    } else if (accepted) {
       await transaction.chatMember.upsert({
         where: { chatId_userId: { chatId: invite.chatId, userId } },
         create: { chatId: invite.chatId, userId, addedById: invite.inviterId },
@@ -285,7 +396,7 @@ export async function resolveChatInvite(inviteId: number, userId: number, accept
       });
     }
   });
-  return { success: true };
+  return { success: true, joined: accepted && !requiresApproval, requested: requiresApproval };
 }
 
 export async function removeChatMember(chatId: number, userId: number) {

@@ -4,6 +4,7 @@ import {
   AuditLogDto,
   ChatDto,
   ChatInviteDto,
+  ChatJoinRequestDto,
   ChatVisibility,
   FriendDto,
   FriendRequestDto,
@@ -114,6 +115,10 @@ export function apiGetFriends() {
   return apiRequest<{ friends: FriendDto[] }>("/api/friends");
 }
 
+export function apiRemoveFriend(friendId: number) {
+  return apiRequest<{ success: boolean }>(`/api/friends/${friendId}`, { method: "DELETE" });
+}
+
 export function apiGetFriendRequests() {
   return apiRequest<{ requests: FriendRequestDto[] }>("/api/friends/requests");
 }
@@ -138,22 +143,33 @@ export function apiGetChatInvites() {
 }
 
 export function apiRespondChatInvite(inviteId: number, action: "accept" | "decline") {
-  return apiRequest<{ success: boolean }>(`/api/chat-invites/${inviteId}`, {
+  return apiRequest<{ success: boolean; joined: boolean; requested: boolean }>(`/api/chat-invites/${inviteId}`, {
     method: "PATCH",
     body: JSON.stringify({ action }),
   });
 }
 
 export function apiDiscoverChats(query = "") {
-  return apiRequest<{ chats: Array<{ id: number; name: string | null; description: string | null; icon: AttachmentDto | null; _count: { members: number; messages: number }; createdBy: { id: number; name: string } }> }>(`/api/chats/discover?q=${encodeURIComponent(query)}`);
+  return apiRequest<{ chats: Array<{ id: number; name: string | null; description: string | null; visibility: ChatVisibility; icon: AttachmentDto | null; _count: { members: number; messages: number }; createdBy: { id: number; name: string }; joinRequests: Array<{ status: "PENDING" | "ACCEPTED" | "DECLINED" }> }> }>(`/api/chats/discover?q=${encodeURIComponent(query)}`);
 }
 
 export function apiJoinPublicChat(chatId: number) {
-  return apiRequest(`/api/chats/${chatId}/join`, jsonBody({}));
+  return apiRequest<{ joined: boolean; alreadyMember: boolean; membership: unknown | null; request: ChatJoinRequestDto | null }>(`/api/chats/${chatId}/join`, jsonBody({}));
+}
+
+export function apiGetChatJoinRequests(chatId: number) {
+  return apiRequest<{ requests: ChatJoinRequestDto[] }>(`/api/chats/${chatId}/requests`);
+}
+
+export function apiRespondChatJoinRequest(chatId: number, requestId: number, action: "accept" | "decline") {
+  return apiRequest<{ success: boolean }>(`/api/chats/${chatId}/requests/${requestId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ action }),
+  });
 }
 
 export function apiJoinByCode(code: string) {
-  return apiRequest(`/api/invites/${encodeURIComponent(code)}`, jsonBody({}));
+  return apiRequest<{ joined: boolean; alreadyMember: boolean; membership: unknown | null; request: ChatJoinRequestDto | null }>(`/api/invites/${encodeURIComponent(code)}`, jsonBody({}));
 }
 
 export function apiInviteToChat(chatId: number, userId: number) {

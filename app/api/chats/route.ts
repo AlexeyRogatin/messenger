@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const name = String(body.name ?? "").trim();
-    const visibility = body.visibility === "PUBLIC" ? "PUBLIC" : "PRIVATE";
+    const visibility = body.visibility === "PUBLIC" || body.visibility === "REQUEST" ? body.visibility : "PRIVATE";
     if (!name || name.length > 80) return NextResponse.json({ error: "Название чата должно содержать от 1 до 80 символов" }, { status: 400 });
     const created = await createChat(userId, { name, description: body.description, visibility });
     const record = await getChat(created.id);

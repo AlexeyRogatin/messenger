@@ -8,6 +8,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { ApiError, apiAdminBlockUser, apiAdminChats, apiAdminDisconnect, apiAdminKick, apiAdminLogs, apiAdminStatus, apiAdminUnblockUser, apiAdminUsers, apiWhoami } from "@/lib/api";
 import type { AdminUserDto, AuditLogDto, UserDto } from "@/lib/contracts";
 import { Input } from "@/components/ui/input";
+import { Toast } from "@/components/ui/toast";
 
 type AdminStats = { users: number; online: number; chats: number; messages: number };
 type AdminRuntime = { uptime: number; memory: { rss: number; heapUsed: number; heapTotal: number } };
@@ -142,8 +143,13 @@ export function AdminPanel() {
       </header>
       <div className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
         <div className="flex items-center justify-between"><div><h2 className="text-2xl font-semibold">Обзор системы</h2><p className="mt-1 text-sm text-muted-foreground">{user ? `Вход выполнен: ${user.name}` : "Проверяем права доступа…"}</p></div><Button size="sm" variant="outline" onClick={load}><RefreshCw className="mr-2 size-4" />Обновить</Button></div>
-        {error && <p className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
-        {notice && <p className="rounded-lg border bg-muted p-3 text-sm">{notice}</p>}
+        {(error || notice) && <Toast
+          key={`${error ? "error" : "success"}:${error ?? notice}`}
+          message={error ?? notice}
+          variant={error ? "error" : "success"}
+          duration={error ? 6_500 : 4_200}
+          onDismiss={() => { setError(null); setNotice(null); }}
+        />}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard icon={<Users />} title="Пользователи" value={stats?.users ?? "—"} description={`${stats?.online ?? 0} сейчас онлайн`} />
           <StatCard icon={<MessageCircle className="size-5" />} title="Чаты" value={stats?.chats ?? "—"} description="Открытые и закрытые" />

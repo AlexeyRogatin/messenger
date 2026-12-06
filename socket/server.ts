@@ -18,6 +18,52 @@ const allowedOrigins = (process.env.SOCKET_ALLOWED_ORIGINS || process.env.DOMAIN
 const internalSecret = process.env.SOCKET_INTERNAL_SECRET;
 const userSockets = new Map<number, Set<string>>();
 const socketActivities = new Map<string, Map<number, ChatActivityKind>>();
+const presenceTimers = new Map<number, NodeJS.Timeout>();
+const presenceStates = new Map<number, Status>();
+const AWAY_AFTER_MS = 5 * 60 * 1000;
+
+function schedulePresenceAway(userId: number) {
+  const previous = presenceTimers.get(userId);
+  if (previous) clearTimeout(previous);
+  const timer = setTimeout(async () => {
+    if (presenceTimers.get(userId) !== timer) return;
+    presenceTimers.delete(userId);
+    if (!userSockets.has(userId) || presenceStates.get(userId) === Status.AWAY) return;
+    try {
+      await updateUserPresence(userId, Status.AWAY);
+
+      if (!userSockets.has(userId)) {
+        await updateUserPresence(userId, Status.OFFLINE);
+        presenceStates.delete(userId);
+        io.emit("presence:changed", { userId, status: Status.OFFLINE });
+        return;
+      }
+      if (presenceTimers.has(userId)) {
+        await updateUserPresence(userId, Status.ONLINE);
+        presenceStates.set(userId, Status.ONLINE);
+        io.emit("presence:changed", { userId, status: Status.ONLINE });
+        return;
+      }
+
+      presenceStates.set(userId, Status.AWAY);
+      io.emit("presence:changed", { userId, status: Status.AWAY });
+    } catch (error) {
+      console.error("Could not update away presence:", error);
+    }
+  }, AWAY_AFTER_MS);
+  timer.unref?.();
+  presenceTimers.set(userId, timer);
+}
+
+async function markUserActive(userId: number) {
+  if (!userSockets.has(userId)) return;
+  schedulePresenceAway(userId);
+  if (presenceStates.get(userId) === Status.AWAY) {
+    await updateUserPresence(userId, Status.ONLINE);
+    presenceStates.set(userId, Status.ONLINE);
+    io.emit("presence:changed", { userId, status: Status.ONLINE });
+  }
+}
 
 async function safeAuditLog(input: Parameters<typeof writeAuditLog>[0]) {
   try {
@@ -304,6 +350,10 @@ io.on("connection", async (socket) => {
 
     await safeAuditLog({ actorId: userId, source: "USER", action: "socket.disconnected", entity: "User", entityId: userId });
     if (becameOffline) {
+      const timer = presenceTimers.get(userId);
+      if (timer) clearTimeout(timer);
+      presenceTimers.delete(userId);
+      presenceStates.delete(userId);
       await updateUserPresence(userId, Status.OFFLINE);
       io.emit("presence:changed", { userId, status: Status.OFFLINE });
     }
@@ -312,8 +362,14 @@ io.on("connection", async (socket) => {
   await socket.join(`user:${userId}`);
   if (!socket.connected) return;
   await updateUserPresence(userId, Status.ONLINE);
+  presenceStates.set(userId, Status.ONLINE);
+  schedulePresenceAway(userId);
   if (!socket.connected) {
     if (!userSockets.has(userId)) {
+      const timer = presenceTimers.get(userId);
+      if (timer) clearTimeout(timer);
+      presenceTimers.delete(userId);
+      presenceStates.delete(userId);
       await updateUserPresence(userId, Status.OFFLINE);
       io.emit("presence:changed", { userId, status: Status.OFFLINE });
     }
@@ -400,11 +456,8 @@ io.on("connection", async (socket) => {
     await safeAuditLog({ actorId: userId, source: "USER", action: "message.read", entity: "Chat", entityId: chatId, metadata: { count: result.count } });
   });
 
-  socket.on("presence:set", async (payload: { status?: "ONLINE" | "AWAY" }) => {
-    const status = payload.status === "AWAY" ? Status.AWAY : Status.ONLINE;
-    await updateUserPresence(userId, status);
-    io.emit("presence:changed", { userId, status });
-    await safeAuditLog({ actorId: userId, source: "USER", action: "presence.changed", entity: "User", entityId: userId, metadata: { status } });
+  socket.on("presence:activity", async () => {
+    await markUserActive(userId);
   });
 });
 

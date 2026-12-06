@@ -13,7 +13,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const query = request.nextUrl.searchParams.get("q")?.trim() ?? "";
   if (query.length < 2) return NextResponse.json({ messages: [] });
   const messages = await prisma.message.findMany({
-    where: { chatId, text: { contains: query, mode: "insensitive" } },
+    where: { chatId, OR: [
+      { text: { contains: query, mode: "insensitive" } },
+      { attachments: { some: { fileName: { contains: query, mode: "insensitive" } } } },
+    ] },
     take: 30,
     orderBy: { createdAt: "desc" },
     include: messageInclude,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { LoaderCircle, Mail, TriangleAlert } from "lucide-react";
+import { LoaderCircle, Mail } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { apiLogin, ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+import { Toast } from "@/components/ui/toast";
 
 export function LoginForm() {
   const searchParams = useSearchParams();
@@ -20,6 +21,7 @@ export function LoginForm() {
   );
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [noticeDismissed, setNoticeDismissed] = useState(false);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
@@ -47,7 +49,16 @@ export function LoginForm() {
     }
   }
 
+  const notice = !noticeDismissed
+    ? justRegistered
+      ? "Аккаунт создан. Теперь войдите в систему."
+      : sessionRevoked
+        ? "Администратор завершил ваши активные сессии. Войдите снова, чтобы продолжить."
+        : null
+    : null;
+
   return (
+    <>
     <Card className="w-full">
       <CardHeader className="text-center">
         <CardTitle className="text-xl font-semibold tracking-tight">
@@ -56,26 +67,8 @@ export function LoginForm() {
         <CardDescription>Войдите в свой аккаунт, чтобы продолжить</CardDescription>
       </CardHeader>
 
-      {justRegistered && (
-        <div className="mx-6 rounded-lg border border-border bg-secondary px-3 py-2 text-sm text-secondary-foreground">
-          Аккаунт создан. Теперь войдите в систему.
-        </div>
-      )}
-      {sessionRevoked && (
-        <div className="mx-6 rounded-lg border border-border bg-secondary px-3 py-2 text-sm text-secondary-foreground">
-          Администратор завершил ваши активные сессии. Войдите снова, чтобы продолжить.
-        </div>
-      )}
-
       <CardContent>
         <form onSubmit={onSubmit} className="space-y-4">
-          {error && (
-            <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
-              <TriangleAlert data-slot="icon" className="mt-0.5 size-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-
           <div className="space-y-2">
             <Label htmlFor="email">Email</Label>
             <div className="relative">
@@ -124,5 +117,12 @@ export function LoginForm() {
         </p>
       </CardFooter>
     </Card>
+    <Toast
+      message={error ?? notice}
+      variant={error ? "error" : "success"}
+      duration={error ? 6_500 : 4_800}
+      onDismiss={() => { setError(null); setNoticeDismissed(true); }}
+    />
+    </>
   );
 }
