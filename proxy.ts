@@ -4,7 +4,7 @@ import { verifyToken } from "@/lib/auth/auth";
 import { prisma } from "@/lib/db/prisma";
 
 export async function proxy(request: NextRequest) {
-  const publicPaths = new Set(["/api/login", "/api/register"]);
+  const publicPaths = new Set(["/api/login", "/api/register", "/api/health"]);
   if (publicPaths.has(request.nextUrl.pathname)) {
     return NextResponse.next();
   }

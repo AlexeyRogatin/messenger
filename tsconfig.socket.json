@@ -9,6 +9,11 @@
     "strict": true,
     "skipLibCheck": true
   },
-  "include": ["socket/**/*.ts"],
-  "exclude": ["node_modules"]
+  "include": [
+    "socket/server.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist"
+  ]
 }

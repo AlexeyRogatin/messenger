@@ -22,6 +22,18 @@ export async function getUserById(id: number) {
   });
 }
 
+export async function getUserModerationById(id: number) {
+  return prisma.user.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      role: true,
+      isBanned: true,
+      bannedReason: true,
+    },
+  });
+}
+
 export async function getUserWithPassword(email: string): Promise<User | null> {
   return prisma.user.findUnique({ where: { email: email.toLowerCase() } });
 }

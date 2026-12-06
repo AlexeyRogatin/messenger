@@ -28,7 +28,7 @@ export function sanitizeAttachmentMetadata(input: { fileName: unknown; fileSize:
     throw new Error("Размер файла должен быть от 1 байта до 50 МБ");
   }
 
-  const fileName = basename(String(input.fileName ?? "file").replaceAll("\\", "/"))
+  const fileName = basename(String(input.fileName ?? "file").replace(/\\/g, "/"))
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .replace(/[\\/:*?"<>|]/g, "_")
     .slice(0, 180) || "file";

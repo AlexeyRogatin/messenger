@@ -1,0 +1,184 @@
+x-messenger-image: &messenger-image
+  image: messenger-home-app
+  build:
+    context: .
+    dockerfile: Dockerfile
+    target: runner
+    args:
+      NEXT_PUBLIC_SOCKET_URL: https://${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-messenger}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run npm run home:init}
+      POSTGRES_DB: ${POSTGRES_DB:-messenger}
+    volumes:
+      - postgres_home_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
+  object-storage:
+    image: docker.io/pgsty/silo:RELEASE.2026-11-12T00-00-00Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Run npm run home:init}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Run npm run home:init}
+    volumes:
+      - s3_home_data:/data
+    healthcheck:
+      test: ["CMD", "silo", "healthcheck", "ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+      start_period: 15s
+    restart: unless-stopped
+
+  storage-init:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.storage-init
+    image: messenger-home-storage-init
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Run npm run home:init}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Run npm run home:init}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Run npm run home:init}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Run npm run home:init}
+      S3_BUCKET: ${S3_BUCKET:-messenger-files}
+      S3_CORS_ORIGIN: https://${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+      S3_CORS_ORIGINS: https://${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+    depends_on:
+      object-storage:
+        condition: service_healthy
+    restart: "no"
+
+  migrate:
+    <<: *messenger-image
+    environment:
+      NODE_ENV: production
+      MESSENGER_ENV: prod
+      DATABASE_URL: postgresql://${POSTGRES_USER:-messenger}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-messenger}
+    command: ["npm", "run", "prisma:migrate:deploy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  socket:
+    <<: *messenger-image
+    command: ["node", "dist/socket/server.js"]
+    environment:
+      NODE_ENV: production
+      MESSENGER_ENV: prod
+      DATABASE_URL: postgresql://${POSTGRES_USER:-messenger}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-messenger}
+      JWT_SECRET: ${JWT_SECRET:?Run npm run home:init}
+      DOMAIN: https://${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+      SOCKET_ALLOWED_ORIGINS: https://${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+      SOCKET_PORT: 8080
+      SOCKET_INTERNAL_SECRET: ${SOCKET_INTERNAL_SECRET:?Run npm run home:init}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:http').get('http://127.0.0.1:8080/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+    restart: unless-stopped
+
+  app:
+    <<: *messenger-image
+    command: ["node", "server.js"]
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      MESSENGER_ENV: prod
+      DATABASE_URL: postgresql://${POSTGRES_USER:-messenger}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-messenger}
+      JWT_SECRET: ${JWT_SECRET:?Run npm run home:init}
+      DOMAIN: https://${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+      NEXT_PUBLIC_SOCKET_URL: https://${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+      SOCKET_INTERNAL_URL: http://socket:8080
+      SOCKET_INTERNAL_SECRET: ${SOCKET_INTERNAL_SECRET:?Run npm run home:init}
+      STORAGE_DRIVER: s3
+      S3_BUCKET: ${S3_BUCKET:-messenger-files}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ENDPOINT: http://object-storage:9000
+      S3_PUBLIC_ENDPOINT: https://${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?Run npm run home:init}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?Run npm run home:init}
+      S3_FORCE_PATH_STYLE: "true"
+      S3_UPLOAD_URL_TTL_SECONDS: ${S3_UPLOAD_URL_TTL_SECONDS:-600}
+      S3_DOWNLOAD_URL_TTL_SECONDS: ${S3_DOWNLOAD_URL_TTL_SECONDS:-300}
+      UPLOADS_DIR: /app/uploads
+    volumes:
+      - uploads_home_data:/app/uploads
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      storage-init:
+        condition: service_completed_successfully
+      socket:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(async r=>{if(!r.ok){console.error('Health endpoint HTTP ' + r.status + ': ' + await r.text());process.exit(1)}}).catch(e=>{console.error('Healthcheck request failed:',e);process.exit(1)})"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  duckdns:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.duckdns
+    image: messenger-home-duckdns
+    environment:
+      DUCKDNS_SUBDOMAIN: ${DUCKDNS_SUBDOMAIN:?Set DUCKDNS_SUBDOMAIN in .env.home}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:?Set DUCKDNS_TOKEN in .env.home}
+      DUCKDNS_INTERVAL_SECONDS: 300
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/duckdns-ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      CHAT_DOMAIN: ${CHAT_DOMAIN:?Set CHAT_DOMAIN in .env.home}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL in .env.home}
+      S3_BUCKET: ${S3_BUCKET:-messenger-files}
+    ports:
+      - "${HOME_HTTP_HOST_PORT:-18080}:80"
+      - "${HOME_HTTPS_HOST_PORT:-18443}:443"
+    volumes:
+      - ./deploy/home/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_home_data:/data
+      - caddy_home_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+      socket:
+        condition: service_healthy
+      object-storage:
+        condition: service_healthy
+      storage-init:
+        condition: service_completed_successfully
+      duckdns:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  postgres_home_data:
+  s3_home_data:
+  uploads_home_data:
+  caddy_home_data:
+  caddy_home_config:

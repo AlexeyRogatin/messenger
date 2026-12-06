@@ -45,15 +45,36 @@ if [ -z "$cors_origins" ]; then
   exit 1
 fi
 
-printf '%s\n' '<CORSConfiguration>' > /tmp/messenger-cors.xml
-printf '%s' "$cors_origins" | tr ',' '\n' | while IFS= read -r origin; do
+# SILO expects the S3 CORS XML namespace. Build the rules in the current
+# shell (not a pipeline subshell) so we can reject empty/invalid input before
+# sending a document that would contain zero rules.
+printf '%s' "$cors_origins" | tr ',' '\n' | tr -d '\r' > /tmp/messenger-cors-origins.txt
+: > /tmp/messenger-cors-rules.xml
+rule_count=0
+while IFS= read -r origin || [ -n "$origin" ]; do
+  origin=$(printf '%s' "$origin" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
   [ -n "$origin" ] || continue
+
   case "$origin" in
-    *'<'*|*'>'*|*'"'*)
-      printf 'Invalid S3 CORS origin: %s\n' "$origin" >&2
+    http://?*|https://?*) ;;
+    *)
+      printf 'Invalid S3 CORS origin (expected an http(s) origin): %s\n' "$origin" >&2
       exit 1
       ;;
   esac
+  case "$origin" in
+    *[!A-Za-z0-9*._:/\[\]-]*)
+      printf 'Invalid character in S3 CORS origin: %s\n' "$origin" >&2
+      exit 1
+      ;;
+  esac
+
+  rule_count=$((rule_count + 1))
+  if [ "$rule_count" -gt 100 ]; then
+    printf 'S3 CORS supports at most 100 origins/rules\n' >&2
+    exit 1
+  fi
+
   printf '%s\n' \
     '  <CORSRule>' \
     "    <AllowedOrigin>$origin</AllowedOrigin>" \
@@ -64,9 +85,20 @@ printf '%s' "$cors_origins" | tr ',' '\n' | while IFS= read -r origin; do
     '    <AllowedHeader>*</AllowedHeader>' \
     '    <ExposeHeader>ETag</ExposeHeader>' \
     '    <MaxAgeSeconds>3600</MaxAgeSeconds>' \
-    '  </CORSRule>' >> /tmp/messenger-cors.xml
-done
-printf '%s\n' '</CORSConfiguration>' >> /tmp/messenger-cors.xml
+    '  </CORSRule>' >> /tmp/messenger-cors-rules.xml
+done < /tmp/messenger-cors-origins.txt
+
+if [ "$rule_count" -eq 0 ]; then
+  printf 'No valid S3 CORS origins were provided; set S3_CORS_ORIGIN or S3_CORS_ORIGINS\n' >&2
+  exit 1
+fi
+
+{
+  printf '%s\n' '<CORSConfiguration xmlns="http://s3.amazonaws.com/doc/2006-03-01/">'
+  cat /tmp/messenger-cors-rules.xml
+  printf '%s\n' '</CORSConfiguration>'
+} > /tmp/messenger-cors.xml
+
 mc cors set "messenger/$S3_BUCKET" /tmp/messenger-cors.xml
 printf 'Configured S3 CORS for: %s\n' "$cors_origins"
 

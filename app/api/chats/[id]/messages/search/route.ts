@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isChatMember } from "@/lib/services/chat";
 import { prisma } from "@/lib/db/prisma";
 import { getRequestUserId } from "@/lib/server/request";
-import { messageInclude } from "@/lib/services/message";
+import { messageInclude, toMessageDto } from "@/lib/services/message";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   const userId = getRequestUserId(request);
@@ -18,5 +18,5 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     orderBy: { createdAt: "desc" },
     include: messageInclude,
   });
-  return NextResponse.json({ messages: messages.reverse() });
+  return NextResponse.json({ messages: messages.reverse().map(toMessageDto) });
 }

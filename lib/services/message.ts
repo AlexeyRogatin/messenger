@@ -1,5 +1,38 @@
 import { prisma } from "../db/prisma";
+import type { Prisma } from "../../generated/prisma/client";
+import type { ChatSystemEventDto, MessageDto } from "../contracts";
 import { removeStoredAttachment } from "./attachments";
+
+function parseChatSystemEvent(value: Prisma.JsonValue | null): ChatSystemEventDto | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+
+  const kind = value.kind;
+  const actorId = value.actorId;
+  const actorName = value.actorName;
+  const targetId = value.targetId;
+  const targetName = value.targetName;
+
+  if (
+    (kind !== "MEMBER_ADDED" && kind !== "MEMBER_LEFT" && kind !== "MEMBER_REMOVED") ||
+    typeof actorId !== "number" || !Number.isSafeInteger(actorId) ||
+    typeof actorName !== "string" ||
+    typeof targetId !== "number" || !Number.isSafeInteger(targetId) ||
+    typeof targetName !== "string"
+  ) {
+    return null;
+  }
+
+  return { kind, actorId, actorName, targetId, targetName };
+}
+
+export function toMessageDto<T extends { systemEvent: Prisma.JsonValue | null }>(
+  message: T,
+): Omit<T, "systemEvent"> & { systemEvent: MessageDto["systemEvent"] } {
+  return {
+    ...message,
+    systemEvent: parseChatSystemEvent(message.systemEvent),
+  };
+}
 
 export const messageInclude = {
   from: { select: { id: true, name: true, status: true, avatarId: true, avatar: { select: { id: true, fileName: true, fileSize: true, mimeType: true, uploadedAt: true } } } },
@@ -57,7 +90,7 @@ export async function createMessage(
       include: messageInclude,
     });
     await transaction.chat.update({ where: { id: chatId }, data: { updatedAt: new Date() } });
-    return message;
+    return toMessageDto(message);
   });
 }
 
@@ -105,7 +138,7 @@ export async function createChatMembershipMessage(
     await transaction.chat.update({ where: { id: chatId }, data: { updatedAt: new Date() } });
     return created;
   });
-  return message as unknown as import("../contracts").MessageDto;
+  return toMessageDto(message);
 }
 
 export async function updateMessage(
@@ -172,7 +205,7 @@ export async function updateMessage(
       await transaction.attachment.deleteMany({ where: { id: { in: unused.map(({ id }) => id) } } });
     }
 
-    return { message: updated, fileKeys: unused.map(({ fileKey }) => fileKey) };
+    return { message: toMessageDto(updated), fileKeys: unused.map(({ fileKey }) => fileKey) };
   }).then(async ({ message, fileKeys }) => {
     await Promise.allSettled(fileKeys.map(removeStoredAttachment));
     return message;

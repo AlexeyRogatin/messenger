@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getRequestIp, getRequestUserId } from "@/lib/server/request";
-import { getUserById, setUserBannedStatus } from "@/lib/services/user";
+import { getUserById, getUserModerationById, setUserBannedStatus } from "@/lib/services/user";
 import { notifySocketUserDisconnected } from "@/lib/server/socket-admin";
 import { writeAuditLog } from "@/lib/services/audit";
 
@@ -20,7 +20,7 @@ async function getTarget(request: NextRequest, context: RouteContext) {
     return { response: NextResponse.json({ error: "Нельзя блокировать собственную учётную запись" }, { status: 400 }) };
   }
 
-  const target = await getUserById(targetId);
+  const target = await getUserModerationById(targetId);
   if (!target) return { response: NextResponse.json({ error: "Пользователь не найден" }, { status: 404 }) };
   if (target.role === "ADMIN") return { response: NextResponse.json({ error: "Нельзя блокировать учётную запись администратора" }, { status: 403 }) };
   return { actorId, targetId, target };

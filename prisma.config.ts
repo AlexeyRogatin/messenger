@@ -4,9 +4,7 @@ import { defineConfig } from "prisma/config";
 const databaseUrl = process.env.DATABASE_URL?.trim();
 
 if (!databaseUrl) {
-  throw new Error(
-    "DATABASE_URL не найден. Проверьте .env.test, .env или .env.prod в зависимости от выбранного окружения."
-  );
+  throw new Error("DATABASE_URL не найден. Укажите его в окружении Prisma.");
 }
 
 export default defineConfig({

@@ -1,7 +1,7 @@
 import { ChatKind, ChatMemberRole, ChatVisibility, RequestStatus } from "../../generated/prisma/enums";
 import { randomBytes } from "crypto";
 import { prisma } from "../db/prisma";
-import { messageInclude } from "./message";
+import { messageInclude, toMessageDto } from "./message";
 
 const memberInclude = {
   members: {
@@ -18,7 +18,7 @@ const memberInclude = {
 };
 
 export async function getChat(id: number) {
-  return prisma.chat.findUnique({
+  const chat = await prisma.chat.findUnique({
     where: { id },
     include: {
       ...memberInclude,
@@ -31,10 +31,12 @@ export async function getChat(id: number) {
       _count: { select: { members: true } },
     },
   });
+
+  return chat ? { ...chat, messages: chat.messages.map(toMessageDto) } : null;
 }
 
 export async function getUserChats(userId: number) {
-  return prisma.chat.findMany({
+  const chats = await prisma.chat.findMany({
     where: { members: { some: { userId } } },
     include: {
       ...memberInclude,
@@ -48,6 +50,8 @@ export async function getUserChats(userId: number) {
     },
     orderBy: { updatedAt: "desc" },
   });
+
+  return chats.map((chat) => ({ ...chat, messages: chat.messages.map(toMessageDto) }));
 }
 
 export async function discoverPublicChats(userId: number, query = "") {
@@ -100,7 +104,7 @@ export async function createDirectChat(userId: number, friendId: number) {
   });
   if (!friendship) throw new Error("Личные диалоги доступны только между друзьями");
   const directKey = [userId, friendId].sort((a, b) => a - b).join(":");
-  return prisma.chat.upsert({
+  const chat = await prisma.chat.upsert({
     where: { directKey },
     create: {
       name: friendship.friend.name,
@@ -123,6 +127,8 @@ export async function createDirectChat(userId: number, friendId: number) {
       _count: { select: { members: true } },
     },
   });
+
+  return { ...chat, messages: chat.messages.map(toMessageDto) };
 }
 
 export async function updateChat(
@@ -313,7 +319,7 @@ export async function getChatMessages(chatId: number, take = 50, cursor?: number
     orderBy: { createdAt: "desc" },
     include: messageInclude,
   });
-  return messages.reverse();
+  return messages.reverse().map(toMessageDto);
 }
 
 

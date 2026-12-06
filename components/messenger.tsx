@@ -261,8 +261,9 @@ export function Messenger() {
       return;
     }
 
-    previousUrlChatIdRef.current = urlChatId;
-    if (selectedChatRef.current?.id === urlChatId) return;
+    const targetChatId = urlChatId;
+    previousUrlChatIdRef.current = targetChatId;
+    if (selectedChatRef.current?.id === targetChatId) return;
 
     const loadId = ++chatUrlLoadRef.current;
     let active = true;
@@ -271,13 +272,13 @@ export function Messenger() {
       try {
         let result: { chat: ChatDto };
         try {
-          result = await apiGetChat(urlChatId);
+          result = await apiGetChat(targetChatId);
         } catch (requestError) {
           if (!(requestError instanceof ApiError) || requestError.status !== 404) throw requestError;
           try {
-            await apiJoinPublicChat(urlChatId);
+            await apiJoinPublicChat(targetChatId);
             await refreshSidebar();
-            result = await apiGetChat(urlChatId);
+            result = await apiGetChat(targetChatId);
           } catch {
             throw new Error("Не удалось открыть чат. Возможно, он закрытый или вы не состоите в нём.");
           }
@@ -423,7 +424,7 @@ export function Messenger() {
         sender: request.sender.id === updatedUser.id ? { ...request.sender, name: updatedUser.name, email: updatedUser.email, avatarId: updatedUser.avatarId, avatar: updatedUser.avatar } : request.sender,
         receiver: request.receiver.id === updatedUser.id ? { ...request.receiver, name: updatedUser.name, email: updatedUser.email, avatarId: updatedUser.avatarId, avatar: updatedUser.avatar } : request.receiver,
       })));
-      const mergeUpdatedUser = (existing: Pick<UserDto, "id" | "name" | "avatarId" | "avatar">) => ({
+      const mergeUpdatedUser = (existing: ChatDto["members"][number]["user"]) => ({
         ...existing,
         name: updatedUser.name,
         avatarId: updatedUser.avatarId,
@@ -972,7 +973,7 @@ export function Messenger() {
   }
 
   async function uploadChatAvatar(file: File) {
-    if (!selectedChat || selectedChat.kind !== "GROUP" || selectedChat.creatorId !== user.id) return;
+    if (!selectedChat || !user || selectedChat.kind !== "GROUP" || selectedChat.creatorId !== user.id) return;
     if (!["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"].includes(file.type) || file.size > 10 * 1024 * 1024) {
       setError("Выберите изображение PNG, JPEG, WebP, GIF или AVIF размером до 10 МБ.");
       return;
@@ -995,7 +996,7 @@ export function Messenger() {
   }
 
   async function removeChatAvatar() {
-    if (!selectedChat || selectedChat.creatorId !== user.id) return;
+    if (!selectedChat || !user || selectedChat.creatorId !== user.id) return;
     setUploadingChatAvatar(true);
     try {
       const chatId = selectedChat.id;
