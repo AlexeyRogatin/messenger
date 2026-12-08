@@ -207,6 +207,7 @@ export function ChatRow({ chat, userId, active, onClick }: { chat: ChatDto; user
       ? last.text || "Изменился состав участников"
       : `${last.from.name}: ${last.text || (last.attachments.length ? "Вложение" : "Сообщение")}`;
   const avatar = chat.kind === "DIRECT" ? chat.members.find((member) => member.userId !== userId)?.user.avatar ?? null : chat.icon;
+  const isUnread = !!last && !last.isSystem && last.fromId !== userId && !last.seenBy.some((reader) => reader.id === userId);
 
   return (
     <button
@@ -217,10 +218,13 @@ export function ChatRow({ chat, userId, active, onClick }: { chat: ChatDto; user
       <AvatarImage attachment={avatar} label={title} sizeClassName="size-11" />
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <p className={`truncate text-sm font-medium ${active ? "text-primary" : ""}`}>{title}</p>
-          <span className="shrink-0 text-[10px] text-muted-foreground">{last ? formatTime(last.createdAt) : ""}</span>
+          <p className={`truncate text-sm ${isUnread ? "font-semibold" : "font-medium"} ${active ? "text-primary" : ""}`}>{title}</p>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="text-[10px] text-muted-foreground">{last ? formatTime(last.createdAt) : ""}</span>
+            {isUnread && <span className="size-2 rounded-full bg-primary" aria-label="Непрочитанные сообщения" />}
+          </div>
         </div>
-        <p className="mt-1 truncate text-xs text-muted-foreground">{preview}</p>
+        <p className={`mt-1 truncate text-xs ${isUnread ? "font-medium text-foreground" : "text-muted-foreground"}`}>{preview}</p>
       </div>
     </button>
   );

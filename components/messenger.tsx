@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { io, Socket } from "socket.io-client";
@@ -23,7 +23,7 @@ import { SOCKET_URL, activityLabels } from "@/components/messenger/constants";
 import { AvatarImage } from "@/components/messenger/shared";
 import type { DiscoverChat, SidebarTab } from "@/components/messenger/types";
 import { getChatTitle } from "@/components/messenger/utils";
-import { formatFileSize, formatTime } from "@/lib/format";
+import { formatDayLabel, formatFileSize, formatTime, isSameDay } from "@/lib/format";
 import { MessengerHeader } from "@/components/messenger/header";
 import { MessengerSidebar } from "@/components/messenger/sidebar";
 import { Button } from "@/components/ui/button";
@@ -87,6 +87,7 @@ export function Messenger() {
   const [urlChatId, setUrlChatId] = useState<number | null>(null);
   const [urlChatReady, setUrlChatReady] = useState(false);
   const [messages, setMessages] = useState<MessageDto[]>([]);
+  const [unreadAnchorId, setUnreadAnchorId] = useState<number | null>(null);
   const [friends, setFriends] = useState<FriendDto[]>([]);
   const [friendRequests, setFriendRequests] = useState<FriendRequestDto[]>([]);
   const [chatInvites, setChatInvites] = useState<ChatInviteDto[]>([]);
@@ -140,6 +141,7 @@ export function Messenger() {
   const socketRef = useRef<Socket | null>(null);
   const typingActivityTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectedChatRef = useRef(selectedChat);
+  const userRef = useRef(user);
   const chatUrlLoadRef = useRef(0);
   const previousUrlChatIdRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -150,6 +152,10 @@ export function Messenger() {
   useEffect(() => {
     selectedChatRef.current = selectedChat;
   }, [selectedChat]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
 
   useEffect(() => {
     pendingAttachmentsRef.current = pendingAttachments;
@@ -353,7 +359,13 @@ export function Messenger() {
       setChats((current) => current.map((chat) => chat.id === message.chatId ? { ...chat, messages: [message], updatedAt: message.createdAt } : chat));
       if (selectedChatRef.current?.id === message.chatId) {
         setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message]);
-        if (message.fromId !== currentUserId) socket.emit("chat:read", { chatId: message.chatId });
+        if (message.fromId !== currentUserId) {
+          socket.emit("chat:read", { chatId: message.chatId });
+          const reader = { id: currentUserId, name: userRef.current?.name ?? "" };
+          setChats((current) => current.map((chat) => chat.id === message.chatId
+            ? { ...chat, messages: chat.messages.map((item) => item.id === message.id && !item.seenBy.some((seen) => seen.id === currentUserId) ? { ...item, seenBy: [...item.seenBy, reader] } : item) }
+            : chat));
+        }
       }
     });
     socket.on("message:updated", (message: MessageDto) => {
@@ -509,12 +521,29 @@ export function Messenger() {
     let active = true;
     const timer = setTimeout(() => {
       setLoadingMessages(true);
+      setUnreadAnchorId(null);
       setChatActivities([]);
       setPendingAttachments([]);
       apiGetMessages(chatId)
         .then((result) => {
           if (!active) return;
           setMessages(result.messages);
+          const currentUser = userRef.current;
+          if (!currentUser) return;
+          const isUnread = (message: MessageDto) => message.fromId !== currentUser.id && !message.seenBy.some((reader) => reader.id === currentUser.id);
+          const firstUnread = result.messages.find(isUnread);
+          setUnreadAnchorId(firstUnread?.id ?? null);
+          if (!firstUnread) return;
+          const unreadIds = new Set(result.messages.filter(isUnread).map((message) => message.id));
+          const reader = { id: currentUser.id, name: currentUser.name };
+          setChats((current) => current.map((chat) => chat.id === chatId
+            ? {
+              ...chat,
+              messages: chat.messages.map((message) => unreadIds.has(message.id) && !message.seenBy.some((seen) => seen.id === currentUser.id)
+                ? { ...message, seenBy: [...message.seenBy, reader] }
+                : message),
+            }
+            : chat));
         })
         .catch((requestError) => {
           if (active) setError(requestError instanceof Error ? requestError.message : "Не удалось загрузить сообщения");
@@ -543,6 +572,12 @@ export function Messenger() {
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages.length, lastMessageId]);
+
+  useEffect(() => {
+    if (unreadAnchorId === null) return;
+    const target = scrollRef.current?.querySelector<HTMLElement>('[data-unread-divider="true"]');
+    target?.scrollIntoView({ block: "center" });
+  }, [unreadAnchorId]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -1202,18 +1237,26 @@ export function Messenger() {
             {showMessageSearch && <div className="shrink-0 border-b bg-muted/20 px-3 py-3 sm:px-6"><div className="mx-auto flex max-w-3xl items-center gap-2"><Input autoFocus value={messageQuery} onChange={(event) => setMessageQuery(event.target.value)} placeholder="Поиск по сообщениям этого чата" /><Button size="icon" variant="ghost" onClick={() => { setShowMessageSearch(false); setMessageQuery(""); setMessageSearchResults([]); }} aria-label="Закрыть поиск"><X className="size-4" /></Button></div>{messageQuery.trim().length >= 2 && <div className="mx-auto mt-2 max-h-44 max-w-3xl overflow-y-auto rounded-lg border bg-background">{searchingMessages ? <p className="p-3 text-xs text-muted-foreground">Ищем сообщения…</p> : messageSearchResults.length ? messageSearchResults.map((item) => <button key={item.id} type="button" className="block w-full border-b px-3 py-2 text-left last:border-0 hover:bg-muted" onClick={() => setMessages((current) => [...current.filter((message) => message.id !== item.id), item].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()))}><span className="text-[11px] font-medium">{item.from.name} · {formatTime(item.createdAt)}</span>{item.text && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.text}</span>}{item.attachments.length > 0 && <span className="mt-0.5 block truncate text-xs text-primary/80">{item.attachments.map((attachment) => attachment.fileName).join(" · ")}</span>}</button>) : <p className="p-3 text-xs text-muted-foreground">Совпадений не найдено</p>}</div>}</div>}
             <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-8">
               <div className="mx-auto flex max-w-3xl flex-col gap-3">
-                {loadingMessages ? <p className="py-10 text-center text-sm text-muted-foreground">Загружаем сообщения…</p> : messages.length ? messages.map((message) => <MessageBubble
-                  key={message.id}
-                  message={message}
-                  own={message.fromId === user.id}
-                  currentUserId={user.id}
-                  chatId={selectedChat.id}
-                  onSave={saveMessage}
-                  onDelete={removeMessage}
-                  onReact={toggleReaction}
-                  onActivity={(activity) => sendChatActivity(activity, selectedChat.id)}
-                  onError={setError}
-                />) : <div className="my-auto flex min-h-64 flex-col items-center justify-center text-center"><div className="mb-3 flex size-14 items-center justify-center rounded-2xl bg-muted"><MessageCircle className="size-6 text-muted-foreground" /></div><h3 className="font-medium">Начните разговор</h3><p className="mt-1 max-w-xs text-sm text-muted-foreground">Напишите первое сообщение — оно появится у всех участников чата.</p></div>}
+                {loadingMessages ? <p className="py-10 text-center text-sm text-muted-foreground">Загружаем сообщения…</p> : messages.length ? messages.map((message, index) => {
+                  const previous = messages[index - 1];
+                  const showDayDivider = !previous || !isSameDay(previous.createdAt, message.createdAt);
+                  const showUnreadDivider = message.id === unreadAnchorId;
+                  return <Fragment key={message.id}>
+                    {showDayDivider && <div className="flex items-center justify-center py-1"><span className="rounded-full bg-muted px-3 py-1 text-[11px] font-medium text-muted-foreground">{formatDayLabel(message.createdAt)}</span></div>}
+                    {showUnreadDivider && <div data-unread-divider="true" className="flex items-center gap-2 py-1"><span className="h-px flex-1 bg-primary/30" /><span className="shrink-0 rounded-full bg-primary/10 px-3 py-1 text-[11px] font-medium text-primary">Непрочитанные сообщения</span><span className="h-px flex-1 bg-primary/30" /></div>}
+                    <MessageBubble
+                      message={message}
+                      own={message.fromId === user.id}
+                      currentUserId={user.id}
+                      chatId={selectedChat.id}
+                      onSave={saveMessage}
+                      onDelete={removeMessage}
+                      onReact={toggleReaction}
+                      onActivity={(activity) => sendChatActivity(activity, selectedChat.id)}
+                      onError={setError}
+                    />
+                  </Fragment>;
+                }) : <div className="my-auto flex min-h-64 flex-col items-center justify-center text-center"><div className="mb-3 flex size-14 items-center justify-center rounded-2xl bg-muted"><MessageCircle className="size-6 text-muted-foreground" /></div><h3 className="font-medium">Начните разговор</h3><p className="mt-1 max-w-xs text-sm text-muted-foreground">Напишите первое сообщение — оно появится у всех участников чата.</p></div>}
                 {activityTexts.length > 0 && <p className="pl-2 text-xs text-muted-foreground">{activityTexts.join(" · ")}…</p>}
               </div>
             </div>
