@@ -22,14 +22,16 @@ export function MessengerHeader({
   onOpenAdmin: () => void;
 }) {
   return (
-    <header className="flex h-16 shrink-0 items-center justify-between border-b px-4 sm:px-6">
+    <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b bg-card/60 px-4 backdrop-blur sm:px-6">
       <div className="flex items-center gap-3">
-        <div className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground"><MessageCircle className="size-5" /></div>
-        <div>
-          <p className="font-semibold leading-5">Messenger</p>
-          <p className="text-[11px] text-muted-foreground">{connected ? "Подключено в реальном времени" : "Нет соединения с сервером событий"}</p>
+        <div className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm"><MessageCircle className="size-5" /></div>
+        <div className="leading-tight">
+          <p className="font-semibold">Messenger</p>
+          <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span className={`size-1.5 rounded-full ${connected ? "bg-emerald-500" : "bg-amber-500"}`} />
+            {connected ? "Обновления в реальном времени" : "Переподключение к серверу…"}
+          </p>
         </div>
-        <span className={`ml-1 size-2 rounded-full ${connected ? "bg-emerald-500" : "bg-amber-500"}`} />
       </div>
       <div className="flex items-center gap-2">
         {user.role === "ADMIN" && <Button variant="ghost" size="sm" onClick={onOpenAdmin}><ShieldCheck className="mr-2 size-4" />Админ</Button>}

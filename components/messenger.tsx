@@ -580,6 +580,13 @@ export function Messenger() {
   }, [unreadAnchorId]);
 
   useEffect(() => {
+    const field = textareaRef.current;
+    if (!field) return;
+    field.style.height = "auto";
+    field.style.height = `${Math.min(field.scrollHeight, 144)}px`;
+  }, [messageText]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
       setMessageQuery("");
       setMessageSearchResults([]);
@@ -1163,6 +1170,9 @@ export function Messenger() {
 
   if (!user) return null;
 
+  const selectedPartner = selectedChat?.kind === "DIRECT" ? selectedChat.members.find((member) => member.userId !== user.id)?.user ?? null : null;
+  const selectedVisibilityLabel = selectedChat?.visibility === "PUBLIC" ? "Открытый чат" : selectedChat?.visibility === "REQUEST" ? "Вступление по заявке" : "Закрытый чат";
+
   return (
     <main className="flex h-svh min-h-[620px] flex-col overflow-hidden bg-background">
       <MessengerHeader
@@ -1222,27 +1232,35 @@ export function Messenger() {
         >
           {draggingFiles && selectedChat && <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-primary bg-background/90 text-sm font-medium text-primary">Перетащите файлы сюда</div>}
           {selectedChat ? <>
-            <div className="flex h-[68px] shrink-0 items-center justify-between border-b px-3 sm:px-6">
+            <div className="flex h-[68px] shrink-0 items-center justify-between gap-2 border-b bg-card/60 px-3 backdrop-blur sm:px-6">
               <div className="flex min-w-0 items-center gap-3">
                 <Button className="md:hidden" size="icon" variant="ghost" onClick={() => clearSelectedChat(true)} aria-label="Назад"><ArrowLeft className="size-4" /></Button>
-                <AvatarImage attachment={selectedChat.kind === "DIRECT" ? selectedChat.members.find((member) => member.userId !== user.id)?.user.avatar ?? null : selectedChat.icon} label={getChatTitle(selectedChat, user.id)} sizeClassName="size-10" />
-                <div className="min-w-0"><h2 className="truncate font-semibold">{getChatTitle(selectedChat, user.id)}</h2><p className="text-xs text-muted-foreground">{selectedChat.kind === "DIRECT" ? "Личный диалог" : `${selectedChat.memberCount ?? selectedChat.members.length} участников · ${selectedChat.visibility === "PUBLIC" ? "Открытый чат" : selectedChat.visibility === "REQUEST" ? "Вступление по заявке" : "Закрытый чат"}`}</p></div>
+                <AvatarImage attachment={selectedChat.kind === "DIRECT" ? selectedPartner?.avatar ?? null : selectedChat.icon} label={getChatTitle(selectedChat, user.id)} sizeClassName="size-10" />
+                <div className="min-w-0">
+                  <h2 className="truncate font-semibold leading-5">{getChatTitle(selectedChat, user.id)}</h2>
+                  <p className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                    {selectedChat.kind === "DIRECT" ? <>
+                      <span className={`size-1.5 rounded-full ${selectedPartner?.status === "ONLINE" ? "bg-emerald-500" : selectedPartner?.status === "AWAY" ? "bg-amber-400" : "bg-zinc-400"}`} />
+                      {selectedPartner?.status === "ONLINE" ? "В сети" : selectedPartner?.status === "AWAY" ? "Отошёл" : "Не в сети"}
+                    </> : `${selectedChat.memberCount ?? selectedChat.members.length} участников · ${selectedVisibilityLabel}`}
+                  </p>
+                </div>
               </div>
               <div className="flex items-center gap-1">
                 <Button variant="ghost" size="icon" aria-label="Поиск по сообщениям" onClick={() => setShowMessageSearch((value) => !value)}><Search className="size-4" /></Button>
                 {selectedChat.kind === "GROUP" && <Button variant="ghost" size="icon" aria-label="Поделиться приглашением" onClick={() => void shareInviteLink()}><Share2 className="size-4" /></Button>}
-                <Button variant="ghost" size="icon" aria-label="Информация о чате" onClick={() => setShowDetails((value) => !value)}><PanelRight className="size-4" /></Button>
+                <Button variant={showDetails ? "secondary" : "ghost"} size="icon" aria-label="Информация о чате" onClick={() => setShowDetails((value) => !value)}><PanelRight className="size-4" /></Button>
               </div>
             </div>
             {showMessageSearch && <div className="shrink-0 border-b bg-muted/20 px-3 py-3 sm:px-6"><div className="mx-auto flex max-w-3xl items-center gap-2"><Input autoFocus value={messageQuery} onChange={(event) => setMessageQuery(event.target.value)} placeholder="Поиск по сообщениям этого чата" /><Button size="icon" variant="ghost" onClick={() => { setShowMessageSearch(false); setMessageQuery(""); setMessageSearchResults([]); }} aria-label="Закрыть поиск"><X className="size-4" /></Button></div>{messageQuery.trim().length >= 2 && <div className="mx-auto mt-2 max-h-44 max-w-3xl overflow-y-auto rounded-lg border bg-background">{searchingMessages ? <p className="p-3 text-xs text-muted-foreground">Ищем сообщения…</p> : messageSearchResults.length ? messageSearchResults.map((item) => <button key={item.id} type="button" className="block w-full border-b px-3 py-2 text-left last:border-0 hover:bg-muted" onClick={() => setMessages((current) => [...current.filter((message) => message.id !== item.id), item].sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()))}><span className="text-[11px] font-medium">{item.from.name} · {formatTime(item.createdAt)}</span>{item.text && <span className="mt-0.5 block truncate text-xs text-muted-foreground">{item.text}</span>}{item.attachments.length > 0 && <span className="mt-0.5 block truncate text-xs text-primary/80">{item.attachments.map((attachment) => attachment.fileName).join(" · ")}</span>}</button>) : <p className="p-3 text-xs text-muted-foreground">Совпадений не найдено</p>}</div>}</div>}
-            <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-8">
+            <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto bg-gradient-to-b from-muted/25 via-background to-background px-3 py-5 sm:px-8">
               <div className="mx-auto flex max-w-3xl flex-col gap-3">
                 {loadingMessages ? <p className="py-10 text-center text-sm text-muted-foreground">Загружаем сообщения…</p> : messages.length ? messages.map((message, index) => {
                   const previous = messages[index - 1];
                   const showDayDivider = !previous || !isSameDay(previous.createdAt, message.createdAt);
                   const showUnreadDivider = message.id === unreadAnchorId;
                   return <Fragment key={message.id}>
-                    {showDayDivider && <div className="flex items-center justify-center py-1"><span className="rounded-full bg-muted px-3 py-1 text-[11px] font-medium text-muted-foreground">{formatDayLabel(message.createdAt)}</span></div>}
+                    {showDayDivider && <div className="flex items-center justify-center py-1"><span className="rounded-full border bg-card/80 px-3 py-1 text-[11px] font-medium text-muted-foreground shadow-sm backdrop-blur">{formatDayLabel(message.createdAt)}</span></div>}
                     {showUnreadDivider && <div data-unread-divider="true" className="flex items-center gap-2 py-1"><span className="h-px flex-1 bg-primary/30" /><span className="shrink-0 rounded-full bg-primary/10 px-3 py-1 text-[11px] font-medium text-primary">Непрочитанные сообщения</span><span className="h-px flex-1 bg-primary/30" /></div>}
                     <MessageBubble
                       message={message}
@@ -1260,7 +1278,7 @@ export function Messenger() {
                 {activityTexts.length > 0 && <p className="pl-2 text-xs text-muted-foreground">{activityTexts.join(" · ")}…</p>}
               </div>
             </div>
-            <form onSubmit={sendMessage} className="relative border-t bg-card/70 px-3 py-3 backdrop-blur sm:px-6 sm:py-4">
+            <form onSubmit={sendMessage} className="relative border-t bg-card/80 px-3 py-3 backdrop-blur sm:px-6 sm:py-4">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1276,7 +1294,7 @@ export function Messenger() {
                   <button type="button" aria-label="Убрать вложение" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => void removePendingAttachment(attachment.id)}><X className="size-3.5" /></button>
                 </div>)}
               </div>}
-              <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-2xl border bg-background p-2 shadow-sm transition-shadow focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/10">
+              <div className="mx-auto flex max-w-3xl items-end gap-2 rounded-[1.35rem] border bg-background p-2 shadow-sm transition-shadow focus-within:border-primary/40 focus-within:ring-2 focus-within:ring-primary/10">
                 <Button type="button" size="icon" variant="ghost" aria-label="Прикрепить файл" onClick={() => openAttachmentPicker()} disabled={uploadingFiles}><Paperclip className="size-5" /></Button>
                 <EmojiPicker
                   align="start"
@@ -1290,7 +1308,7 @@ export function Messenger() {
               </div>
               <p className="mx-auto mt-2 max-w-3xl text-[10px] text-muted-foreground">Enter — отправить · Shift + Enter — новая строка · файлы можно вставить или перетащить в чат · до 50 МБ на файл</p>
             </form>
-          </> : <div className="flex flex-1 flex-col items-center justify-center px-6 text-center"><div className="mb-4 flex size-16 items-center justify-center rounded-2xl bg-muted"><MessageCircle className="size-7 text-muted-foreground" /></div><h2 className="text-lg font-semibold">Выберите чат</h2><p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">Выберите диалог слева или создайте новый, чтобы начать общение.</p><Button className="mt-5" onClick={() => setShowCreate(true)}><Plus className="mr-2 size-4" />Создать чат</Button></div>}
+          </> : <div className="flex flex-1 flex-col items-center justify-center px-6 text-center"><div className="mb-4 flex size-16 items-center justify-center rounded-2xl bg-gradient-to-br from-primary/15 to-primary/5 ring-1 ring-primary/10"><MessageCircle className="size-7 text-primary" /></div><h2 className="text-lg font-semibold">Выберите чат</h2><p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">Выберите диалог слева или создайте новый, чтобы начать общение.</p><Button className="mt-5" onClick={() => setShowCreate(true)}><Plus className="mr-2 size-4" />Создать чат</Button></div>}
         </section>
 
         {showDetails && selectedChat && (

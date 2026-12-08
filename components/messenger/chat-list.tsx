@@ -26,7 +26,7 @@ export function SidebarTabButton({
       type="button"
       onClick={onClick}
       className={`relative flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-[10px] font-medium transition-colors ${
-        active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted"
+        active ? "bg-primary/10 text-primary shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground"
       }`}
     >
       {icon}
@@ -213,7 +213,7 @@ export function ChatRow({ chat, userId, active, onClick }: { chat: ChatDto; user
     <button
       type="button"
       onClick={onClick}
-      className={`mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors ${active ? "bg-primary/10" : "hover:bg-muted"}`}
+      className={`relative mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors ${active ? "bg-primary/10 ring-1 ring-inset ring-primary/15" : "hover:bg-muted/70"}`}
     >
       <AvatarImage attachment={avatar} label={title} sizeClassName="size-11" />
       <div className="min-w-0 flex-1">

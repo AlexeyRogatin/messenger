@@ -112,7 +112,7 @@ export function MessageBubble({
     <ContextMenu.Root>
       <ContextMenu.Trigger asChild>
         <div className={`flex ${own ? "justify-end" : "justify-start"}`}>
-          <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 sm:max-w-[72%] ${own ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md border bg-card"}`}>
+          <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 sm:max-w-[72%] ${own ? "rounded-br-md bg-primary text-primary-foreground shadow-sm" : "rounded-bl-md border bg-card shadow-sm"}`}>
             <div className="mb-1 flex items-center justify-between gap-3">
               {!own && (
                 <div className="flex min-w-0 items-center gap-1.5">

@@ -39,7 +39,7 @@ function Modal({
       }}
       role="presentation"
     >
-      <div className={cn("animate-in fade-in-0 zoom-in-95 w-full overflow-hidden rounded-2xl border bg-card shadow-2xl duration-200", className)}>
+      <div className={cn("animate-in fade-in-0 zoom-in-95 flex max-h-[calc(100svh-2rem)] w-full max-w-md flex-col overflow-y-auto rounded-2xl border bg-card shadow-2xl duration-200", className)}>
         {children}
       </div>
     </div>
@@ -48,10 +48,10 @@ function Modal({
 
 function DialogHeader({ title, subtitle, onClose, disabled }: { title: string; subtitle: string; onClose: () => void; disabled?: boolean }) {
   return (
-    <div className="mb-5 flex items-start justify-between gap-3">
+    <div className="mb-5 flex items-start justify-between gap-3 border-b pb-4">
       <div>
-        <h2 className="text-lg font-semibold">{title}</h2>
-        <p className="text-sm text-muted-foreground">{subtitle}</p>
+        <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">{subtitle}</p>
       </div>
       <Button size="icon" variant="ghost" type="button" disabled={disabled} onClick={onClose} aria-label="Закрыть">
         <X className="size-4" />
@@ -104,14 +104,14 @@ export function CreateChatDialog({
   onClose: () => void;
 }) {
   return (
-    <Modal onClose={onClose} disabled={creating}>
-      <form onSubmit={onSubmit} className="p-5">
+    <Modal onClose={onClose} disabled={creating} className="max-w-lg">
+      <form onSubmit={onSubmit} className="p-5 sm:p-6">
         <DialogHeader title="Новый чат" subtitle="Создайте групповой чат" onClose={onClose} />
         <label className="mb-2 block text-sm font-medium" htmlFor="chat-name">Название</label>
         <Input id="chat-name" autoFocus value={name} onChange={(event) => onNameChange(event.target.value)} placeholder="Например, Команда проекта" maxLength={80} />
         <p className="mb-2 mt-4 text-sm font-medium">Тип чата</p>
         <VisibilityChoices value={visibility} onChange={onVisibilityChange} />
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-6 flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" onClick={onClose}>Отмена</Button>
           <Button type="submit" disabled={!name.trim() || creating}>{creating ? "Создание…" : "Создать чат"}</Button>
         </div>
@@ -138,8 +138,8 @@ export function EditChatDialog({
   onClose: () => void;
 }) {
   return (
-    <Modal onClose={onClose} disabled={saving}>
-      <form onSubmit={onSubmit} className="p-5">
+    <Modal onClose={onClose} disabled={saving} className="max-w-lg">
+      <form onSubmit={onSubmit} className="p-5 sm:p-6">
         <DialogHeader title="Настройки чата" subtitle="Измените название и доступность" onClose={onClose} disabled={saving} />
         <label className="mb-2 block text-sm font-medium" htmlFor="edit-chat-name">Название</label>
         <Input id="edit-chat-name" autoFocus value={name} onChange={(event) => onNameChange(event.target.value)} maxLength={80} />
@@ -148,7 +148,7 @@ export function EditChatDialog({
         <p className="mt-3 text-xs text-muted-foreground">
           Ссылку-приглашение можно отправлять напрямую. Для чата по заявке новые участники сначала попадают в список заявок.
         </p>
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-6 flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Отмена</Button>
           <Button type="submit" disabled={!name.trim() || saving}>{saving ? "Сохранение…" : "Сохранить"}</Button>
         </div>
@@ -181,7 +181,7 @@ export function ProfileSettingsDialog({
   const disabled = saving || uploadingAvatar;
   return (
     <Modal onClose={onClose} disabled={disabled}>
-      <form onSubmit={onSubmit} className="p-5">
+      <form onSubmit={onSubmit} className="p-5 sm:p-6">
         <DialogHeader title="Мой профиль" subtitle="Имя и фотография профиля" onClose={onClose} disabled={disabled} />
         <div className="mb-5 flex items-center gap-4">
           <AvatarImage attachment={user.avatar} label={user.name} sizeClassName="size-20" />
@@ -198,7 +198,7 @@ export function ProfileSettingsDialog({
         <label className="mb-2 block text-sm font-medium" htmlFor="profile-name">Имя</label>
         <Input id="profile-name" value={name} onChange={(event) => onNameChange(event.target.value)} maxLength={50} />
         <p className="mt-2 text-xs text-muted-foreground">{user.email}</p>
-        <div className="mt-5 flex justify-end gap-2">
+        <div className="mt-6 flex flex-col-reverse gap-2 border-t pt-4 sm:flex-row sm:justify-end">
           <Button type="button" variant="outline" disabled={disabled} onClick={onClose}>Закрыть</Button>
           <Button type="submit" disabled={!name.trim() || disabled}>{saving ? "Сохранение…" : "Сохранить"}</Button>
         </div>
