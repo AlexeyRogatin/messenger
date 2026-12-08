@@ -9,14 +9,11 @@ import {
   ChevronRight,
   Clock,
   Database,
-  Hash,
   MessageCircle,
   RefreshCw,
   Search,
   ShieldCheck,
-  UserCog,
   Users,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -25,41 +22,12 @@ import type { AdminUserDto, AuditLogDto, UserDto } from "@/lib/contracts";
 import { Input } from "@/components/ui/input";
 import { Toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-
-type AdminStats = { users: number; online: number; chats: number; messages: number };
-type AdminRuntime = { uptime: number; memory: { rss: number; heapUsed: number; heapTotal: number } };
-type AdminChat = { id: number; name: string | null; visibility: string; members: Array<{ userId: number; role: string; user: { name: string; email: string; status: string } }> };
-type LogSource = "ALL" | "ADMIN" | "USER" | "SYSTEM";
-
-const sourceStyles: Record<string, { label: string; badge: string; iconBg: string; icon: React.ReactNode }> = {
-  ADMIN: {
-    label: "Администратор",
-    badge: "bg-violet-500/10 text-violet-600 ring-1 ring-inset ring-violet-500/20 dark:text-violet-300",
-    iconBg: "bg-violet-500/10 text-violet-600 dark:text-violet-300",
-    icon: <ShieldCheck className="size-4" />,
-  },
-  USER: {
-    label: "Пользователь",
-    badge: "bg-sky-500/10 text-sky-600 ring-1 ring-inset ring-sky-500/20 dark:text-sky-300",
-    iconBg: "bg-sky-500/10 text-sky-600 dark:text-sky-300",
-    icon: <UserCog className="size-4" />,
-  },
-  SYSTEM: {
-    label: "Система",
-    badge: "bg-amber-500/10 text-amber-600 ring-1 ring-inset ring-amber-500/20 dark:text-amber-300",
-    iconBg: "bg-amber-500/10 text-amber-600 dark:text-amber-300",
-    icon: <Activity className="size-4" />,
-  },
-};
-
-const sourceFilters: Array<{ value: LogSource; label: string }> = [
-  { value: "ALL", label: "Все" },
-  { value: "ADMIN", label: "Админ" },
-  { value: "USER", label: "Пользователь" },
-  { value: "SYSTEM", label: "Система" },
-];
-
-const selectClassName = "h-10 w-full rounded-xl border border-input bg-background px-3 text-sm shadow-sm transition-[border-color,box-shadow] focus-visible:border-ring focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
+import { AuditDetailsModal } from "@/components/admin/audit-details";
+import { formatAuditAction, formatEntityName } from "@/components/admin/audit-utils";
+import { selectClassName, sourceFilters } from "@/components/admin/constants";
+import { sourceStyles } from "@/components/admin/log-source";
+import type { AdminChat, AdminRuntime, AdminStats, LogSource } from "@/components/admin/types";
+import { formatBytes, formatDuration, formatLogDate, initials } from "@/lib/format";
 
 export function AdminPanel() {
   const router = useRouter();
@@ -440,205 +408,3 @@ function Avatar({ name, status, banned }: { name: string; status: string; banned
   );
 }
 
-function AuditDetailsModal({ log, onClose }: { log: AuditLogDto; onClose: () => void }) {
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    document.addEventListener("keydown", onKeyDown);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKeyDown);
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [onClose]);
-
-  const style = sourceStyles[log.source] ?? sourceStyles.SYSTEM;
-  const metadata = {
-    entity: log.entity,
-    entityId: log.entityId,
-    ...(log.metadata && typeof log.metadata === "object" ? log.metadata as Record<string, unknown> : {}),
-    ipAddress: log.ipAddress,
-  };
-
-  return (
-    <div
-      className="animate-in fade-in-0 fixed inset-0 z-50 flex items-end justify-center bg-black/50 backdrop-blur-sm duration-200 sm:items-center sm:p-6"
-      onClick={onClose}
-      role="presentation"
-    >
-      <div
-        className="animate-in fade-in-0 zoom-in-95 slide-in-from-bottom-4 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl border bg-card shadow-2xl duration-300 sm:rounded-3xl"
-        onClick={(event) => event.stopPropagation()}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Подробности события"
-      >
-        <div className="flex items-start gap-3 border-b bg-muted/30 p-5">
-          <span className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl", style.iconBg)}>{style.icon}</span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-base font-semibold">{formatAuditAction(log.action)}</h3>
-              <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", style.badge)}>{style.label}</span>
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {new Date(log.createdAt).toLocaleString("ru-RU")} · <span className="font-mono">{log.action}</span>
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            aria-label="Закрыть"
-          >
-            <X className="size-4" />
-          </button>
-        </div>
-
-        <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <InfoItem label="Пользователь" value={log.actor?.name ?? "Система"} sub={log.actor?.email ?? undefined} />
-            <InfoItem label="Объект" value={log.entity ? formatEntityName(log.entity) : "—"} sub={log.entityId ? `#${log.entityId}` : undefined} />
-            <InfoItem label="Источник" value={style.label} />
-            <InfoItem label="IP-адрес" value={log.ipAddress ?? "—"} />
-          </dl>
-
-          <div className="rounded-2xl border bg-muted/30 p-4">
-            <p className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-              <Hash className="size-3.5" />
-              Дополнительные данные
-            </p>
-            {Object.keys(metadata).length ? <AuditValue value={metadata} /> : <p className="text-sm text-muted-foreground">Нет данных</p>}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function InfoItem({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {
-  return (
-    <div className="rounded-xl border bg-background/60 p-3">
-      <dt className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">{label}</dt>
-      <dd className="mt-1 truncate text-sm font-medium">{value}</dd>
-      {sub ? <dd className="mt-0.5 truncate text-xs text-muted-foreground">{sub}</dd> : null}
-    </div>
-  );
-}
-
-const auditActions: Record<string, string> = {
-  "auth.register": "Регистрация пользователя",
-  "auth.login_success": "Успешный вход",
-  "auth.login_failed": "Неудачная попытка входа",
-  "auth.login_blocked": "Попытка входа заблокированным пользователем",
-  "auth.logout": "Выход из аккаунта",
-  "user.profile_updated": "Изменение профиля",
-  "chat.created": "Создание чата",
-  "chat.direct_opened": "Открытие личного диалога",
-  "chat.updated": "Изменение настроек чата",
-  "chat.deleted": "Удаление чата",
-  "chat.left": "Выход из чата",
-  "chat.member_removed": "Удаление участника из чата",
-  "chat.member_added": "Добавление участника в чат",
-  "chat.member_role_changed": "Изменение роли участника",
-  "chat.joined_public": "Вступление в открытый чат",
-  "chat.joined_by_link": "Вступление по ссылке",
-  "chat.invite_created": "Создание приглашения в чат",
-  "chat.invite_accepted": "Принятие приглашения в чат",
-  "chat.invite_declined": "Отклонение приглашения в чат",
-  "chat.left_realtime": "Участник покинул чат",
-  "chat.joined_realtime": "Участник открыл чат",
-  "message.sent": "Отправка сообщения",
-  "message.sent_socket": "Отправка сообщения через соединение",
-  "message.edited": "Редактирование сообщения",
-  "message.deleted": "Удаление сообщения",
-  "message.read": "Прочтение сообщений",
-  "message.reaction_added": "Добавление реакции",
-  "message.reaction_removed": "Удаление реакции",
-  "attachment.uploaded": "Загрузка вложения",
-  "attachment.deleted": "Удаление вложения",
-  "friend.request_sent": "Отправка заявки в друзья",
-  "friend.request_auto_accepted": "Заявка в друзья принята автоматически",
-  "friend.request_accepted": "Принятие заявки в друзья",
-  "friend.request_declined": "Отклонение заявки в друзья",
-  "friend.removed": "Удаление из друзей",
-  "admin.user_blocked": "Блокировка пользователя",
-  "admin.user_unblocked": "Разблокировка пользователя",
-  "admin.user_session_revoked": "Завершение сессий пользователя",
-  "admin.chat_member_kicked": "Администратор удалил участника из чата",
-  "socket.connected": "Подключение в реальном времени",
-  "socket.disconnected": "Отключение от сервера",
-  "presence.changed": "Изменение статуса присутствия",
-};
-
-function formatAuditAction(action: string) {
-  return auditActions[action] ?? action.replace(/[._]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function formatEntityName(entity: string | null) {
-  const names: Record<string, string> = { User: "Пользователь", Chat: "Чат", Message: "Сообщение", Attachment: "Вложение", FriendRequest: "Заявка в друзья", ChatInvite: "Приглашение" };
-  return entity ? names[entity] ?? entity : "Событие";
-}
-
-function formatLogDate(value: string | Date) {
-  return new Date(value).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-}
-
-const auditFieldNames: Record<string, string> = {
-  id: "ID", name: "Название / имя", email: "Email", role: "Роль", status: "Статус", isBanned: "Заблокирован",
-  bannedAt: "Дата блокировки", bannedReason: "Причина блокировки", createdAt: "Создано", updatedAt: "Обновлено",
-  description: "Описание", visibility: "Доступ", kind: "Тип чата", creatorId: "ID создателя", members: "Участники",
-  user: "Пользователь", chat: "Чат", message: "Сообщение", text: "Текст", chatId: "ID чата", fromId: "ID автора",
-  from: "Автор", attachments: "Вложения", reactions: "Реакции", fileName: "Имя файла", mimeType: "Тип файла",
-  fileSize: "Размер файла", uploaderId: "Загрузил пользователь", uploadedAt: "Загружено", sender: "Отправитель",
-  receiver: "Получатель", inviter: "Пригласил", invitee: "Приглашённый", changes: "Изменения", old: "Было",
-  new: "Стало", entitySnapshot: "Состояние объекта после действия", deletedEntity: "Удалённый объект", metadata: "Дополнительные данные",
-  ipAddress: "IP-адрес", source: "Источник", action: "Событие", entity: "Тип объекта", entityId: "ID объекта",
-  reason: "Причина", count: "Количество", emoji: "Эмодзи", targetId: "ID целевого пользователя", textPreview: "Фрагмент текста",
-  textLength: "Длина текста", attachmentCount: "Количество вложений", joinedAt: "Дата вступления", userId: "ID пользователя",
-};
-
-function AuditValue({ value, depth = 0 }: { value: unknown; depth?: number }) {
-  if (value === null || typeof value !== "object") {
-    return <span className="break-words">{typeof value === "string" ? JSON.stringify(value) : String(value)}</span>;
-  }
-
-  if (Array.isArray(value)) {
-    return (
-      <details open={depth === 0}>
-        <summary className="cursor-pointer select-none font-medium">Массив · {value.length}</summary>
-        <div className="ml-3 border-l pl-3">
-          {value.map((item, index) => <div key={index} className="py-1"><span className="mr-2 text-muted-foreground">[{index}]</span><AuditValue value={item} depth={depth + 1} /></div>)}
-        </div>
-      </details>
-    );
-  }
-
-  const entries = Object.entries(value as Record<string, unknown>);
-  return (
-    <details open={depth === 0}>
-      <summary className="cursor-pointer select-none font-medium">Объект · {entries.length} параметров</summary>
-      <dl className="ml-3 border-l pl-3">
-        {entries.map(([key, item]) => <div key={key} className="grid grid-cols-[minmax(5rem,auto)_1fr] gap-2 border-t border-border/50 py-1 first:border-0"><dt className="font-medium text-muted-foreground">{auditFieldNames[key] ?? key}</dt><dd className="min-w-0 break-words"><AuditValue value={item} depth={depth + 1} /></dd></div>)}
-      </dl>
-    </details>
-  );
-}
-
-function initials(name: string) {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  return parts.slice(0, 2).map((part) => part[0]?.toUpperCase() ?? "").join("");
-}
-
-function formatDuration(seconds: number) {
-  const days = Math.floor(seconds / 86400);
-  const hours = Math.floor((seconds % 86400) / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  return days ? `${days}д ${hours}ч` : hours ? `${hours}ч ${minutes}м` : `${minutes}м`;
-}
-
-function formatBytes(bytes: number) {
-  return `${(bytes / 1024 / 1024).toFixed(0)} MB`;
-}

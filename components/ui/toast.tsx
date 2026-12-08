@@ -23,25 +23,32 @@ export function Toast({
   const [mounted, setMounted] = useState(false);
   const [visible, setVisible] = useState(false);
   const onDismissRef = useRef(onDismiss);
-  onDismissRef.current = onDismiss;
 
   useEffect(() => {
-    setMounted(true);
+    onDismissRef.current = onDismiss;
+  }, [onDismiss]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setMounted(true), 0);
+    return () => clearTimeout(timer);
   }, []);
 
   useEffect(() => {
     if (!message) {
-      setVisible(false);
-      return;
+      const timer = setTimeout(() => setVisible(false), 0);
+      return () => clearTimeout(timer);
     }
 
-    setVisible(true);
+    const showTimer = setTimeout(() => setVisible(true), 0);
     const timeout = window.setTimeout(() => {
       setVisible(false);
       onDismissRef.current?.();
     }, duration);
 
-    return () => window.clearTimeout(timeout);
+    return () => {
+      clearTimeout(showTimer);
+      window.clearTimeout(timeout);
+    };
   }, [message, duration]);
 
   if (!mounted || !message || !visible) return null;

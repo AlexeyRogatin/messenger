@@ -3,36 +3,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ClipboardEvent, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { createPortal } from "react-dom";
 import { io, Socket } from "socket.io-client";
 import {
-  Archive,
   ArrowLeft,
-  Check,
-  CheckCheck,
-  CircleHelp,
-  Compass,
-  Crown,
-  FileText,
-  Globe2,
-  LogOut,
   MessageCircle,
   PanelRight,
   Paperclip,
-  Pencil,
   Plus,
   Search,
   Send,
   Share2,
-  ShieldCheck,
-  Smile,
-  Trash2,
-  UserPlus,
-  Users,
   X,
 } from "lucide-react";
-import { ThemeToggle } from "@/components/theme-toggle";
-import { ContextMenu } from "radix-ui";
+import { ChatDetails } from "@/components/messenger/chat-details";
+import { CreateChatDialog, EditChatDialog, ProfileSettingsDialog } from "@/components/messenger/dialogs";
+import { EmojiPicker } from "@/components/messenger/emoji-picker";
+import { MessageBubble } from "@/components/messenger/message-bubble";
+import { SOCKET_URL, activityLabels } from "@/components/messenger/constants";
+import { AvatarImage } from "@/components/messenger/shared";
+import type { DiscoverChat, SidebarTab } from "@/components/messenger/types";
+import { getChatTitle } from "@/components/messenger/utils";
+import { formatFileSize, formatTime } from "@/lib/format";
+import { MessengerHeader } from "@/components/messenger/header";
+import { MessengerSidebar } from "@/components/messenger/sidebar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Toast } from "@/components/ui/toast";
@@ -85,21 +78,6 @@ import type {
   SocketMessageReactions,
   UserDto,
 } from "@/lib/contracts";
-
-const socketUrl = process.env.NEXT_PUBLIC_SOCKET_URL || "http://localhost:8080";
-const EMOJI_LIST = ["😀", "😃", "😄", "😁", "😆", "😅", "😂", "🤣", "😊", "😇", "🙂", "🙃", "😉", "😍", "🥰", "😘", "😎", "🤩", "🥳", "😏", "😢", "😭", "😡", "🤔", "🤗", "🤝", "👏", "👍", "👎", "🙏", "💪", "❤️", "🧡", "💛", "💚", "💙", "💜", "🖤", "💔", "🔥", "🎉", "✨", "⭐", "💯", "✅", "❌", "👀", "🙌", "🤦", "🤷"];
-type SidebarTab = "chats" | "friends" | "discover" | "invites";
-
-type DiscoverChat = {
-  id: number;
-  name: string | null;
-  description: string | null;
-  visibility: ChatVisibility;
-  icon: AttachmentDto | null;
-  _count: { members: number; messages: number };
-  createdBy: { id: number; name: string };
-  joinRequests: Array<{ status: "PENDING" | "ACCEPTED" | "DECLINED" }>;
-};
 
 export function Messenger() {
   const router = useRouter();
@@ -162,14 +140,20 @@ export function Messenger() {
   const socketRef = useRef<Socket | null>(null);
   const typingActivityTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectedChatRef = useRef(selectedChat);
-  selectedChatRef.current = selectedChat;
   const chatUrlLoadRef = useRef(0);
   const previousUrlChatIdRef = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const pendingAttachmentsRef = useRef(pendingAttachments);
-  pendingAttachmentsRef.current = pendingAttachments;
+
+  useEffect(() => {
+    selectedChatRef.current = selectedChat;
+  }, [selectedChat]);
+
+  useEffect(() => {
+    pendingAttachmentsRef.current = pendingAttachments;
+  }, [pendingAttachments]);
 
   const sendChatActivity = useCallback((activity: ChatActivityKind, chatId = selectedChatRef.current?.id) => {
     if (activity !== "typing" && typingActivityTimeoutRef.current) {
@@ -198,6 +182,7 @@ export function Messenger() {
     setSelectedChat(null);
     setMessages([]);
     setChatActivities([]);
+    setPendingAttachments([]);
     setShowDetails(false);
     setShowMobileChat(false);
   }, [updateChatUrl]);
@@ -217,23 +202,26 @@ export function Messenger() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([apiWhoami(), refreshSidebar()])
-      .then(([currentUser]) => {
-        if (active) setUser(currentUser);
-      })
-      .catch((requestError) => {
-        if (requestError instanceof ApiError && requestError.status === 401) {
-          const next = `${window.location.pathname}${window.location.search}`;
-          router.replace(`/login?next=${encodeURIComponent(next)}`);
-        } else if (active) {
-          setError("Не удалось загрузить данные. Проверьте подключение к серверу.");
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
+    const timer = setTimeout(() => {
+      void Promise.all([apiWhoami(), refreshSidebar()])
+        .then(([currentUser]) => {
+          if (active) setUser(currentUser);
+        })
+        .catch((requestError) => {
+          if (requestError instanceof ApiError && requestError.status === 401) {
+            const next = `${window.location.pathname}${window.location.search}`;
+            router.replace(`/login?next=${encodeURIComponent(next)}`);
+          } else if (active) {
+            setError("Не удалось загрузить данные. Проверьте подключение к серверу.");
+          }
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    }, 0);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [refreshSidebar, router]);
 
@@ -262,7 +250,7 @@ export function Messenger() {
   }, []);
 
   useEffect(() => {
-    if (!urlChatReady || loading || !user) return;
+    if (!urlChatReady || loading || !user?.id) return;
 
     if (urlChatId === null) {
       const hadUrlChat = previousUrlChatIdRef.current !== null;
@@ -271,6 +259,7 @@ export function Messenger() {
         setSelectedChat(null);
         setMessages([]);
         setChatActivities([]);
+        setPendingAttachments([]);
         setShowDetails(false);
         setShowMobileChat(false);
       }
@@ -285,6 +274,7 @@ export function Messenger() {
     let active = true;
 
     async function openLinkedChat() {
+      if (urlChatId === null) return;
       try {
         let result: { chat: ChatDto };
         try {
@@ -320,8 +310,9 @@ export function Messenger() {
   }, [urlChatReady, urlChatId, loading, user?.id, refreshSidebar, updateChatUrl]);
 
   useEffect(() => {
-    if (!user) return;
-    const socket = io(socketUrl, { withCredentials: true, transports: ["websocket", "polling"] });
+    if (!user?.id) return;
+    const currentUserId = user.id;
+    const socket = io(SOCKET_URL, { withCredentials: true, transports: ["websocket", "polling"] });
     socketRef.current = socket;
     socket.on("connect", () => {
       setConnected(true);
@@ -362,7 +353,7 @@ export function Messenger() {
       setChats((current) => current.map((chat) => chat.id === message.chatId ? { ...chat, messages: [message], updatedAt: message.createdAt } : chat));
       if (selectedChatRef.current?.id === message.chatId) {
         setMessages((current) => current.some((item) => item.id === message.id) ? current : [...current, message]);
-        if (message.fromId !== user.id) socket.emit("chat:read", { chatId: message.chatId });
+        if (message.fromId !== currentUserId) socket.emit("chat:read", { chatId: message.chatId });
       }
     });
     socket.on("message:updated", (message: MessageDto) => {
@@ -387,7 +378,7 @@ export function Messenger() {
       setMessageSearchResults((current) => current.map(updateReactions));
     });
     socket.on("presence:changed", (payload: { userId: number; status: UserDto["status"] }) => {
-      if (payload.userId === user.id) setUser((current) => current ? { ...current, status: payload.status } : current);
+      if (payload.userId === currentUserId) setUser((current) => current ? { ...current, status: payload.status } : current);
       setFriends((current) => current.map((friend) => friend.id === payload.userId ? { ...friend, status: payload.status } : friend));
       setFriendSearchResults((current) => current.map((item) => item.id === payload.userId ? { ...item, status: payload.status } : item));
       setChats((current) => current.map((chat) => ({
@@ -396,7 +387,7 @@ export function Messenger() {
       })));
     });
     socket.on("chat:activity", (payload: SocketChatActivity) => {
-      if (selectedChatRef.current?.id !== payload.chatId || payload.userId === user.id) return;
+      if (selectedChatRef.current?.id !== payload.chatId || payload.userId === currentUserId) return;
       setChatActivities((current) => {
         const remaining = current.filter((item) => item.userId !== payload.userId);
         if (payload.activity === "idle") return remaining;
@@ -440,7 +431,7 @@ export function Messenger() {
         sender: request.sender.id === updatedUser.id ? { ...request.sender, name: updatedUser.name, email: updatedUser.email, avatarId: updatedUser.avatarId, avatar: updatedUser.avatar } : request.sender,
         receiver: request.receiver.id === updatedUser.id ? { ...request.receiver, name: updatedUser.name, email: updatedUser.email, avatarId: updatedUser.avatarId, avatar: updatedUser.avatar } : request.receiver,
       })));
-      const mergeUpdatedUser = (existing: ChatDto["members"][number]["user"]) => ({
+      const mergeUpdatedUser = <T extends Pick<UserDto, "id" | "name" | "avatarId" | "avatar">,>(existing: T) => ({
         ...existing,
         name: updatedUser.name,
         avatarId: updatedUser.avatarId,
@@ -513,34 +504,33 @@ export function Messenger() {
   }, [user?.id, refreshSidebar, router, clearSelectedChat]);
 
   useEffect(() => {
-    if (!selectedChat) {
-      setMessages([]);
+    const chatId = selectedChat?.id;
+    if (!chatId) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      setLoadingMessages(true);
       setChatActivities([]);
       setPendingAttachments([]);
-      return;
-    }
-    let active = true;
-    setLoadingMessages(true);
-    setChatActivities([]);
-    setPendingAttachments([]);
-    apiGetMessages(selectedChat.id)
-      .then((result) => {
-        if (!active) return;
-        setMessages(result.messages);
-      })
-      .catch((requestError) => {
-        if (active) setError(requestError instanceof Error ? requestError.message : "Не удалось загрузить сообщения");
-      })
-      .finally(() => {
-        if (active) setLoadingMessages(false);
-      });
+      apiGetMessages(chatId)
+        .then((result) => {
+          if (!active) return;
+          setMessages(result.messages);
+        })
+        .catch((requestError) => {
+          if (active) setError(requestError instanceof Error ? requestError.message : "Не удалось загрузить сообщения");
+        })
+        .finally(() => {
+          if (active) setLoadingMessages(false);
+        });
+    }, 0);
     return () => {
       active = false;
+      clearTimeout(timer);
       if (typingActivityTimeoutRef.current) {
         clearTimeout(typingActivityTimeoutRef.current);
         typingActivityTimeoutRef.current = null;
       }
-      sendChatActivity("idle", selectedChat.id);
+      sendChatActivity("idle", chatId);
       const orphanedAttachments = pendingAttachmentsRef.current;
       pendingAttachmentsRef.current = [];
       if (orphanedAttachments.length) {
@@ -555,22 +545,28 @@ export function Messenger() {
   }, [messages.length, lastMessageId]);
 
   useEffect(() => {
-    setMessageQuery("");
-    setMessageSearchResults([]);
-    setShowMessageSearch(false);
+    const timer = setTimeout(() => {
+      setMessageQuery("");
+      setMessageSearchResults([]);
+      setShowMessageSearch(false);
+    }, 0);
+    return () => clearTimeout(timer);
   }, [selectedChat?.id]);
 
   useEffect(() => {
+    const chatId = selectedChat?.id;
     const query = messageQuery.trim();
-    if (!selectedChat || query.length < 2) {
-      setMessageSearchResults([]);
-      setSearchingMessages(false);
-      return;
+    if (!chatId || query.length < 2) {
+      const timer = setTimeout(() => {
+        setMessageSearchResults([]);
+        setSearchingMessages(false);
+      }, 0);
+      return () => clearTimeout(timer);
     }
     let active = true;
     const timeout = setTimeout(() => {
       setSearchingMessages(true);
-      apiSearchMessages(selectedChat.id, query)
+      apiSearchMessages(chatId, query)
         .then((result) => { if (active) setMessageSearchResults(result.messages); })
         .catch(() => { if (active) setMessageSearchResults([]); })
         .finally(() => { if (active) setSearchingMessages(false); });
@@ -584,8 +580,8 @@ export function Messenger() {
   useEffect(() => {
     const query = friendSearch.trim();
     if (tab !== "friends" || query.length < 2) {
-      setFriendSearchResults([]);
-      return;
+      const timer = setTimeout(() => setFriendSearchResults([]), 0);
+      return () => clearTimeout(timer);
     }
     let active = true;
     const timeout = setTimeout(() => {
@@ -609,8 +605,8 @@ export function Messenger() {
 
   useEffect(() => {
     if (!detailSearch.trim()) {
-      setDetailResults([]);
-      return;
+      const timer = setTimeout(() => setDetailResults([]), 0);
+      return () => clearTimeout(timer);
     }
     const timeout = setTimeout(() => {
       apiSearchUsers(detailSearch).then((result) => setDetailResults(result.users)).catch(() => setDetailResults([]));
@@ -620,8 +616,8 @@ export function Messenger() {
 
   useEffect(() => {
     if (!selectedChat || selectedChat.kind !== "GROUP" || selectedChat.visibility !== "REQUEST" || selectedChat.creatorId !== user?.id || !showDetails) {
-      setJoinRequests([]);
-      return;
+      const timer = setTimeout(() => setJoinRequests([]), 0);
+      return () => clearTimeout(timer);
     }
     let active = true;
     apiGetChatJoinRequests(selectedChat.id)
@@ -631,12 +627,6 @@ export function Messenger() {
   }, [selectedChat?.id, selectedChat?.visibility, selectedChat?.creatorId, showDetails, user?.id]);
 
   const pendingIncoming = useMemo(() => friendRequests.filter((request) => request.receiver.id === user?.id), [friendRequests, user?.id]);
-  const activityLabels: Record<ChatActivityKind, string> = {
-    idle: "",
-    typing: "печатает",
-    choosing_emoji: "выбирает смайлик",
-    choosing_attachment: "выбирает вложение",
-  };
   const activityTexts = chatActivities.map((item) => `${item.userName} ${activityLabels[item.activity]}`);
 
   async function selectChat(chat: ChatDto) {
@@ -1057,7 +1047,7 @@ export function Messenger() {
   }
 
   async function uploadChatAvatar(file: File) {
-    if (!selectedChat || !user || selectedChat.kind !== "GROUP" || selectedChat.creatorId !== user.id) return;
+    if (!user || !selectedChat || selectedChat.kind !== "GROUP" || selectedChat.creatorId !== user.id) return;
     if (!["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"].includes(file.type) || file.size > 10 * 1024 * 1024) {
       setError("Выберите изображение PNG, JPEG, WebP, GIF или AVIF размером до 10 МБ.");
       return;
@@ -1080,7 +1070,7 @@ export function Messenger() {
   }
 
   async function removeChatAvatar() {
-    if (!selectedChat || !user || selectedChat.creatorId !== user.id) return;
+    if (!user || !selectedChat || selectedChat.creatorId !== user.id) return;
     setUploadingChatAvatar(true);
     try {
       const chatId = selectedChat.id;
@@ -1140,30 +1130,14 @@ export function Messenger() {
 
   return (
     <main className="flex h-svh min-h-[620px] flex-col overflow-hidden bg-background">
-      <header className="flex h-16 shrink-0 items-center justify-between border-b px-4 sm:px-6">
-        <div className="flex items-center gap-3">
-          <div className="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground"><MessageCircle className="size-5" /></div>
-          <div>
-            <p className="font-semibold leading-5">Messenger</p>
-            <p className="text-[11px] text-muted-foreground">{connected ? "Подключено в реальном времени" : "Нет соединения с сервером событий"}</p>
-          </div>
-          <span className={`ml-1 size-2 rounded-full ${connected ? "bg-emerald-500" : "bg-amber-500"}`} />
-        </div>
-        <div className="flex items-center gap-2">
-          {user.role === "ADMIN" && <Button variant="ghost" size="sm" onClick={() => router.push("/admin")}><ShieldCheck className="mr-2 size-4" />Админ</Button>}
-          <ThemeToggle />
-          <div className="flex items-center gap-2 border-l pl-3">
-            <button type="button" title="Настройки профиля" onClick={openProfileSettings} className="rounded-full outline-none ring-offset-background transition-opacity hover:opacity-80 focus-visible:ring-2 focus-visible:ring-ring">
-              <AvatarImage attachment={user.avatar} label={user.name} sizeClassName="size-9" />
-            </button>
-            <div className="flex min-w-0 flex-col">
-              <button type="button" onClick={openProfileSettings} className="max-w-32 truncate text-left text-sm font-medium hover:text-primary" title="Изменить профиль">{user.name}</button>
-              <span className="hidden h-5 text-[10px] text-muted-foreground sm:block">{user.status === "ONLINE" ? "В сети" : user.status === "AWAY" ? "Отошёл" : "Не в сети"}</span>
-            </div>
-          </div>
-          <Button size="icon" variant="ghost" aria-label="Выйти" onClick={signOut} disabled={loggingOut}><LogOut className="size-4" /></Button>
-        </div>
-      </header>
+      <MessengerHeader
+        user={user}
+        connected={connected}
+        loggingOut={loggingOut}
+        onOpenProfile={openProfileSettings}
+        onSignOut={signOut}
+        onOpenAdmin={() => router.push("/admin")}
+      />
 
       {toast && <Toast
         key={toast.id}
@@ -1174,64 +1148,36 @@ export function Messenger() {
       />}
 
       <div className="flex min-h-0 flex-1">
-        <aside className={`${showMobileChat ? "hidden md:flex" : "flex"} w-full shrink-0 flex-col border-r bg-card md:w-[320px] lg:w-[360px]`}>
-          <div className="flex items-center justify-between px-4 pb-3 pt-4">
-            <div><h1 className="text-lg font-semibold">Сообщения</h1><p className="text-xs text-muted-foreground">{chats.length} чатов · {friends.length} друзей</p></div>
-            <Button size="icon" onClick={() => setShowCreate(true)} aria-label="Создать чат"><Plus className="size-4" /></Button>
-          </div>
-          <nav className="grid grid-cols-4 gap-1 px-3 pb-3">
-            <SidebarTabButton active={tab === "chats"} onClick={() => setTab("chats")} icon={<MessageCircle />} label="Чаты" />
-            <SidebarTabButton active={tab === "friends"} onClick={() => setTab("friends")} icon={<Users />} label="Друзья" />
-            <SidebarTabButton active={tab === "discover"} onClick={() => setTab("discover")} icon={<Compass />} label="Обзор" />
-            <SidebarTabButton active={tab === "invites"} onClick={() => setTab("invites")} icon={<Archive />} label="Заявки" count={pendingIncoming.length + chatInvites.length} />
-          </nav>
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-            {tab === "chats" && <>
-              {chats.length ? chats.map((chat) => <ChatContextMenu key={chat.id} chat={chat} userId={user.id} onOpen={() => selectChat(chat)} onEdit={() => openChatSettings(chat)} onLeave={() => leaveChat(chat)} onDelete={() => deleteChat(chat)} onShare={() => void shareInviteLink(chat)}><ChatRow chat={chat} userId={user.id} active={selectedChat?.id === chat.id} onClick={() => selectChat(chat)} /></ChatContextMenu>) : <EmptyState title="Пока нет чатов" text="Создайте первый чат или найдите открытый в обзоре." />}
-            </>}
-            {tab === "friends" && <>
-              <div className="mb-4 space-y-2 px-2">
-                <div className="relative"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" placeholder="Найти пользователя по имени или email" value={friendSearch} onChange={(event) => setFriendSearch(event.target.value)} /></div>
-                {friendSearch.trim().length >= 2 && <div className="rounded-xl border bg-background p-2">
-                  {friendSearchResults.length ? friendSearchResults.map((item) => {
-                    const isFriend = friends.some((friend) => friend.id === item.id);
-                    const existingRequest = friendRequests.find((request) => (request.sender.id === user.id && request.receiver.id === item.id) || (request.receiver.id === user.id && request.sender.id === item.id));
-                    const incoming = existingRequest?.receiver.id === user.id;
-                    return <UserContextMenu
-                      key={item.id}
-                      isFriend={isFriend}
-                      canAddFriend={!isFriend && !existingRequest}
-                      onMessage={() => { if (isFriend) openDirectChat(item.id); }}
-                      onAddFriend={() => sendFriendRequest(item.id)}
-                      onRemoveFriend={() => removeFriend(item.id)}
-                    >
-                      <div className="flex w-full min-w-0 items-center justify-between gap-2 rounded-lg p-2 hover:bg-muted">
-                        <div className="min-w-0 flex-1"><UserLine name={item.name} subtitle={item.email} status={item.status} avatar={item.avatar} /></div>
-                        {isFriend ? <span className="shrink-0 text-[10px] text-muted-foreground">Уже друзья</span> : existingRequest ? <span className="shrink-0 text-[10px] text-muted-foreground">{incoming ? "Есть входящая заявка" : "Заявка отправлена"}</span> : <Button size="sm" variant="outline" onClick={() => sendFriendRequest(item.id)}><UserPlus className="mr-1 size-3.5" />Добавить</Button>}
-                      </div>
-                    </UserContextMenu>;
-                  }) : <p className="p-2 text-sm text-muted-foreground">Пользователи не найдены</p>}
-                </div>}
-                {friendSearch.trim().length > 0 && friendSearch.trim().length < 2 && <p className="px-1 text-xs text-muted-foreground">Введите не менее двух символов</p>}
-              </div>
-              {friends.length ? friends.map((friend) => <UserContextMenu key={friend.id} isFriend onMessage={() => openDirectChat(friend.id)} onRemoveFriend={() => removeFriend(friend.id)}>
-                <div className="flex w-full min-w-0 items-center justify-between gap-2 rounded-xl px-3 py-3 hover:bg-muted">
-                  <div className="min-w-0 flex-1"><UserLine name={friend.name} subtitle={friend.email} status={friend.status} avatar={friend.avatar} /></div>
-                  <Button size="sm" variant="ghost" className="shrink-0" onClick={() => openDirectChat(friend.id)} aria-label={`Написать ${friend.name}`}><MessageCircle className="size-4" /></Button>
-                </div>
-              </UserContextMenu>) : <EmptyState title="Друзей пока нет" text="Найдите пользователя выше и отправьте заявку в друзья." />}
-            </>}
-            {tab === "discover" && <>
-              <div className="px-2 pb-3"><Input value={discoverQuery} onChange={(event) => setDiscoverQuery(event.target.value)} placeholder="Поиск чатов" /></div>
-              {discoverChats.length ? discoverChats.map((chat) => <div key={chat.id} className="mb-2 rounded-xl border p-3"><div className="flex items-start justify-between gap-2"><div className="flex size-10 shrink-0 items-center justify-center"><AvatarImage attachment={chat.icon} label={chat.name || "Чат"} sizeClassName="size-10" /></div><div className="min-w-0"><p className="truncate font-medium">{chat.name || "Без названия"}</p><p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{chat.description || (chat.visibility === "REQUEST" ? "Вступление после одобрения создателем" : "Открытый чат")}</p><p className="mt-2 text-[11px] text-muted-foreground">{chat._count.members} участников · {chat.visibility === "REQUEST" ? "вступление по заявке" : "открытый доступ"} · создал {chat.createdBy.name}</p></div><Globe2 className="size-4 shrink-0 text-muted-foreground" /></div><Button size="sm" className="mt-3 w-full" disabled={chat.joinRequests.some((request) => request.status === "PENDING")} onClick={() => joinDiscoveredChat(chat.id)}>{chat.joinRequests.some((request) => request.status === "PENDING") ? "Заявка отправлена" : chat.visibility === "REQUEST" ? "Подать заявку" : "Вступить"}</Button></div>) : <EmptyState title="Чаты не найдены" text="Измените запрос или создайте чат с открытым доступом либо вступлением по заявке." />}
-            </>}
-            {tab === "invites" && <>
-              {pendingIncoming.length > 0 && <section className="mb-4"><p className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Заявки в друзья</p>{pendingIncoming.map((request) => <div key={request.id} className="mb-2 rounded-xl border p-3"><UserLine name={request.sender.name} subtitle={request.sender.email} status={request.sender.status} avatar={request.sender.avatar} /><div className="mt-3 flex gap-2"><Button size="sm" className="flex-1" onClick={() => respondFriendRequest(request.id, "accept")}>Принять</Button><Button size="sm" variant="outline" className="flex-1" onClick={() => respondFriendRequest(request.id, "decline")}>Отклонить</Button></div></div>)}</section>}
-              {chatInvites.length > 0 && <section><p className="px-2 pb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Приглашения в чаты</p>{chatInvites.map((invite) => <div key={invite.id} className="mb-2 flex items-start gap-3 rounded-xl border p-3"><AvatarImage attachment={invite.chat.icon} label={invite.chat.name || "Чат"} sizeClassName="size-10" rounded="rounded-xl" /><div className="min-w-0 flex-1"><p className="font-medium">{invite.chat.name || "Групповой чат"}</p><p className="mt-1 text-xs text-muted-foreground">Приглашение от {invite.inviter.name}{invite.chat.visibility === "REQUEST" ? " · доступ после одобрения" : ""}</p><div className="mt-3 flex gap-2"><Button size="sm" className="flex-1" onClick={() => respondChatInvite(invite.id, "accept")}>Принять</Button><Button size="sm" variant="outline" className="flex-1" onClick={() => respondChatInvite(invite.id, "decline")}>Отклонить</Button></div></div></div>)}</section>}
-              {!pendingIncoming.length && !chatInvites.length && <EmptyState title="Нет новых заявок" text="Здесь появятся заявки в друзья и приглашения в закрытые чаты." />}
-            </>}
-          </div>
-        </aside>
+        <MessengerSidebar
+          user={user}
+          chats={chats}
+          friends={friends}
+          friendRequests={friendRequests}
+          friendSearch={friendSearch}
+          friendSearchResults={friendSearchResults}
+          discoverQuery={discoverQuery}
+          discoverChats={discoverChats}
+          pendingIncoming={pendingIncoming}
+          chatInvites={chatInvites}
+          tab={tab}
+          selectedChatId={selectedChat?.id ?? null}
+          showMobileChat={showMobileChat}
+          onTabChange={setTab}
+          onFriendSearchChange={setFriendSearch}
+          onDiscoverQueryChange={setDiscoverQuery}
+          onCreateChat={() => setShowCreate(true)}
+          onSelectChat={selectChat}
+          onOpenChatSettings={openChatSettings}
+          onLeaveChat={leaveChat}
+          onDeleteChat={deleteChat}
+          onShareInviteLink={(chat) => void shareInviteLink(chat)}
+          onSendFriendRequest={sendFriendRequest}
+          onOpenDirectChat={openDirectChat}
+          onRemoveFriend={removeFriend}
+          onJoinDiscoveredChat={joinDiscoveredChat}
+          onRespondFriendRequest={respondFriendRequest}
+          onRespondChatInvite={respondChatInvite}
+        />
 
         <section
           className={`${showMobileChat ? "flex" : "hidden md:flex"} relative min-w-0 flex-1 flex-col bg-background`}
@@ -1304,475 +1250,71 @@ export function Messenger() {
           </> : <div className="flex flex-1 flex-col items-center justify-center px-6 text-center"><div className="mb-4 flex size-16 items-center justify-center rounded-2xl bg-muted"><MessageCircle className="size-7 text-muted-foreground" /></div><h2 className="text-lg font-semibold">Выберите чат</h2><p className="mt-2 max-w-sm text-sm leading-6 text-muted-foreground">Выберите диалог слева или создайте новый, чтобы начать общение.</p><Button className="mt-5" onClick={() => setShowCreate(true)}><Plus className="mr-2 size-4" />Создать чат</Button></div>}
         </section>
 
-        {showDetails && selectedChat && <aside className="absolute inset-y-16 right-0 z-20 flex w-full max-w-[340px] flex-col border-l bg-card shadow-xl md:static md:inset-auto md:shadow-none"><div className="flex h-[68px] items-center justify-between border-b px-4"><h3 className="font-semibold">Информация о чате</h3><Button size="icon" variant="ghost" onClick={() => setShowDetails(false)}><X className="size-4" /></Button></div><div className="flex-1 overflow-y-auto p-4"><div className="mb-5 text-center"><div className="mx-auto flex justify-center"><AvatarImage attachment={selectedChat.kind === "DIRECT" ? selectedChat.members.find((member) => member.userId !== user.id)?.user.avatar ?? null : selectedChat.icon} label={getChatTitle(selectedChat, user.id)} sizeClassName="size-20" rounded="rounded-2xl" /></div><p className="mt-3 font-semibold">{getChatTitle(selectedChat, user.id)}</p><p className="mt-1 text-xs text-muted-foreground">{selectedChat.description || (selectedChat.visibility === "PUBLIC" ? "Открытый чат" : selectedChat.visibility === "REQUEST" ? "Вступление по заявке" : "Закрытый чат")}</p></div>
-          {selectedChat.kind === "GROUP" && selectedChat.creatorId === user.id && <div className="mb-4 flex gap-2"><Button variant="outline" className="flex-1" disabled={uploadingChatAvatar} onClick={() => chatAvatarInputRef.current?.click()}>{uploadingChatAvatar ? "Загрузка…" : selectedChat.icon ? "Изменить аватар" : "Добавить аватар"}</Button>{selectedChat.icon && <Button variant="outline" disabled={uploadingChatAvatar} onClick={removeChatAvatar}>Убрать</Button>}</div>}
-          {selectedChat.kind === "GROUP" && (selectedChat.members.find((member) => member.userId === user.id)?.role === "OWNER" || selectedChat.members.find((member) => member.userId === user.id)?.role === "ADMIN") && <Button variant="outline" className="mb-2 w-full" onClick={() => openChatSettings(selectedChat)}><Pencil className="mr-2 size-4" />Настроить чат</Button>}
-          {selectedChat.kind === "GROUP" && <Button variant="outline" className="mb-5 w-full" onClick={() => void shareInviteLink()}><Share2 className="mr-2 size-4" />Поделиться приглашением</Button>}
-          {selectedChat.visibility === "REQUEST" && selectedChat.creatorId === user.id && <section className="mb-5">
-             <div className="mb-2 flex items-center justify-between"><p className="text-sm font-semibold">Заявки на вступление</p><span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] text-primary">{joinRequests.length}</span></div>
-             {joinRequests.length ? joinRequests.map((request) => <div key={request.id} className="mb-2 rounded-xl border p-3">
-               <UserLine name={request.user.name} subtitle={request.user.email} status={request.user.status} avatar={request.user.avatar} />
-               <div className="mt-3 flex gap-2">
-                 <Button size="sm" className="flex-1" onClick={() => void respondJoinRequest(request.id, "accept")}>Принять</Button>
-                 <Button size="sm" variant="outline" className="flex-1" onClick={() => void respondJoinRequest(request.id, "decline")}>Отклонить</Button>
-               </div>
-             </div>) : <p className="text-xs text-muted-foreground">Новых заявок пока нет.</p>}
-           </section>}
-           <div className="mb-3 flex items-center justify-between"><p className="text-sm font-semibold">Участники ({selectedChat.members.length})</p>{selectedChat.kind === "GROUP" && <Button size="sm" variant="ghost" onClick={() => setDetailSearch((value) => value ? "" : " ")}><UserPlus className="size-4" /></Button>}</div>
-          {selectedChat.kind === "GROUP" && <><Input className="mb-3" placeholder="Найти пользователя для приглашения" value={detailSearch} onChange={(event) => setDetailSearch(event.target.value)} />
-          {detailResults.map((item) => <div key={item.id} className="mb-2 flex items-center justify-between gap-2"><UserContextMenu isFriend={friends.some((friend) => friend.id === item.id)} canAddFriend={!friends.some((friend) => friend.id === item.id)} onMessage={() => { if (friends.some((friend) => friend.id === item.id)) openDirectChat(item.id); }} onAddFriend={() => sendFriendRequest(item.id)} onRemoveFriend={() => removeFriend(item.id)}><UserLine name={item.name} subtitle={item.email} status={item.status} avatar={item.avatar} /></UserContextMenu><Button size="sm" variant="outline" onClick={() => addFriendToChat(item.id)}>Пригласить</Button></div>)}</>}
-          {selectedChat.members.map((member) => {
-             const isFriend = friends.some((friend) => friend.id === member.userId);
-             const person = <UserLine name={member.user.name} subtitle={`${member.role === "OWNER" ? "Создатель" : member.role === "ADMIN" ? "Администратор" : "Участник"}`} status={member.user.status} avatar={member.user.avatar} />;
-             return <div key={member.id} className="flex items-center justify-between gap-2 rounded-lg py-2">
-               <div className="min-w-0 flex-1">
-                 {member.userId === user.id ? <UserLine name={member.user.name} subtitle="Вы" status={member.user.status} avatar={member.user.avatar} /> :
-                   <UserContextMenu isFriend={isFriend} canAddFriend={!isFriend} onMessage={() => { if (isFriend) openDirectChat(member.userId); }} onAddFriend={() => sendFriendRequest(member.userId)} onRemoveFriend={() => removeFriend(member.userId)}>{person}</UserContextMenu>}
-               </div>
-               <div className="flex items-center gap-1">{member.role === "OWNER" && <Crown className="size-4 text-amber-500" />}{member.userId !== user.id && (selectedChat.members.find((item) => item.userId === user.id)?.role === "OWNER" || selectedChat.members.find((item) => item.userId === user.id)?.role === "ADMIN") && <Button size="icon" variant="ghost" aria-label="Исключить участника" onClick={() => removeMember(member.userId)}><X className="size-3.5" /></Button>}</div>
-             </div>;
-           })}
-          {selectedChat.members.find((member) => member.userId === user.id)?.role === "OWNER" ? <Button variant="destructive" className="mt-5 w-full" onClick={deleteSelectedChat}>Удалить чат</Button> : <Button variant="outline" className="mt-5 w-full" onClick={() => removeMember(user.id)}>Покинуть чат</Button>}
-        </div></aside>}
+        {showDetails && selectedChat && (
+          <ChatDetails
+            chat={selectedChat}
+            userId={user.id}
+            friends={friends}
+            joinRequests={joinRequests}
+            onClose={() => setShowDetails(false)}
+            onOpenSettings={() => openChatSettings(selectedChat)}
+            onShareInviteLink={() => void shareInviteLink()}
+            onPickChatAvatar={() => chatAvatarInputRef.current?.click()}
+            onRemoveChatAvatar={removeChatAvatar}
+            uploadingChatAvatar={uploadingChatAvatar}
+            detailSearch={detailSearch}
+            onDetailSearchChange={setDetailSearch}
+            onToggleSearch={() => setDetailSearch((value) => value ? "" : " ")}
+            detailResults={detailResults}
+            onAddUser={addFriendToChat}
+            onSendFriendRequest={sendFriendRequest}
+            onOpenDirectChat={openDirectChat}
+            onRemoveFriend={removeFriend}
+            onRespondJoinRequest={respondJoinRequest}
+            onRemoveMember={removeMember}
+            onDeleteChat={deleteSelectedChat}
+          />
+        )}
       </div>
 
       <input ref={profileAvatarInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadProfileAvatar(file); event.currentTarget.value = ""; }} />
       <input ref={chatAvatarInputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadChatAvatar(file); event.currentTarget.value = ""; }} />
-      {showProfileSettings && <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !savingProfile && !uploadingProfileAvatar) setShowProfileSettings(false); }}><form onSubmit={saveProfileSettings} className="w-full max-w-md rounded-2xl border bg-card p-5 shadow-2xl"><div className="mb-5 flex items-center justify-between"><div><h2 className="text-lg font-semibold">Мой профиль</h2><p className="text-sm text-muted-foreground">Имя и фотография профиля</p></div><Button size="icon" variant="ghost" type="button" disabled={savingProfile || uploadingProfileAvatar} onClick={() => setShowProfileSettings(false)}><X className="size-4" /></Button></div><div className="mb-5 flex items-center gap-4"><AvatarImage attachment={user.avatar} label={user.name} sizeClassName="size-20" /><div className="flex flex-col gap-2"><Button type="button" variant="outline" size="sm" disabled={uploadingProfileAvatar} onClick={() => profileAvatarInputRef.current?.click()}>{uploadingProfileAvatar ? "Загрузка…" : user.avatar ? "Изменить фотографию" : "Загрузить фотографию"}</Button>{user.avatar && <Button type="button" variant="ghost" size="sm" disabled={uploadingProfileAvatar} onClick={removeProfileAvatar}>Удалить фотографию</Button>}<p className="text-[11px] text-muted-foreground">PNG, JPEG, WebP, GIF или AVIF · до 10 МБ</p></div></div><label className="mb-2 block text-sm font-medium" htmlFor="profile-name">Имя</label><Input id="profile-name" value={profileName} onChange={(event) => setProfileName(event.target.value)} maxLength={50} /><p className="mt-2 text-xs text-muted-foreground">{user.email}</p><div className="mt-5 flex justify-end gap-2"><Button type="button" variant="outline" disabled={savingProfile || uploadingProfileAvatar} onClick={() => setShowProfileSettings(false)}>Закрыть</Button><Button type="submit" disabled={!profileName.trim() || savingProfile || uploadingProfileAvatar}>{savingProfile ? "Сохранение…" : "Сохранить имя"}</Button></div></form></div>}
-      {editingChat && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget && !savingChat) setEditingChat(null); }}><form onSubmit={saveChatSettings} className="w-full max-w-md rounded-2xl border bg-card p-5 shadow-2xl"><div className="mb-5 flex items-center justify-between"><div><h2 className="text-lg font-semibold">Настройки чата</h2><p className="text-sm text-muted-foreground">Измените название и доступность</p></div><Button size="icon" variant="ghost" type="button" disabled={savingChat} onClick={() => setEditingChat(null)}><X className="size-4" /></Button></div><label className="mb-2 block text-sm font-medium" htmlFor="edit-chat-name">Название</label><Input id="edit-chat-name" autoFocus value={editChatName} onChange={(event) => setEditChatName(event.target.value)} maxLength={80} /><p className="mb-2 mt-4 text-sm font-medium">Тип чата</p><div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-           <button type="button" onClick={() => setEditChatVisibility("PRIVATE")} className={`rounded-xl border p-3 text-left ${editChatVisibility === "PRIVATE" ? "border-primary bg-primary/5 ring-1 ring-primary/20" : "hover:bg-muted/50"}`}><p className="text-sm font-medium">Закрытый</p><p className="mt-1 text-xs text-muted-foreground">Только по приглашению</p></button>
-           <button type="button" onClick={() => setEditChatVisibility("PUBLIC")} className={`rounded-xl border p-3 text-left ${editChatVisibility === "PUBLIC" ? "border-primary bg-primary/5 ring-1 ring-primary/20" : "hover:bg-muted/50"}`}><p className="text-sm font-medium">Открытый</p><p className="mt-1 text-xs text-muted-foreground">Вступление сразу</p></button>
-           <button type="button" onClick={() => setEditChatVisibility("REQUEST")} className={`rounded-xl border p-3 text-left ${editChatVisibility === "REQUEST" ? "border-primary bg-primary/5 ring-1 ring-primary/20" : "hover:bg-muted/50"}`}><p className="text-sm font-medium">По заявке</p><p className="mt-1 text-xs text-muted-foreground">После одобрения</p></button>
-         </div><p className="mt-3 text-xs text-muted-foreground">Ссылку-приглашение можно отправлять напрямую. Для чата по заявке новые участники сначала попадают в список заявок.</p><div className="mt-5 flex justify-end gap-2"><Button type="button" variant="outline" disabled={savingChat} onClick={() => setEditingChat(null)}>Отмена</Button><Button type="submit" disabled={!editChatName.trim() || savingChat}>{savingChat ? "Сохранение…" : "Сохранить"}</Button></div></form></div>}
-      {showCreate && <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowCreate(false); }}><form onSubmit={createNewChat} className="w-full max-w-md rounded-2xl border bg-card p-5 shadow-2xl"><div className="mb-5 flex items-center justify-between"><div><h2 className="text-lg font-semibold">Новый чат</h2><p className="text-sm text-muted-foreground">Создайте групповой чат</p></div><Button size="icon" variant="ghost" type="button" onClick={() => setShowCreate(false)}><X className="size-4" /></Button></div><label className="mb-2 block text-sm font-medium" htmlFor="chat-name">Название</label><Input id="chat-name" autoFocus value={createName} onChange={(event) => setCreateName(event.target.value)} placeholder="Например, Команда проекта" maxLength={80} /><p className="mb-2 mt-4 text-sm font-medium">Тип чата</p><div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-           <button type="button" onClick={() => setCreateVisibility("PRIVATE")} className={`rounded-xl border p-3 text-left ${createVisibility === "PRIVATE" ? "border-primary bg-primary/5 ring-1 ring-primary/20" : "hover:bg-muted/50"}`}><p className="text-sm font-medium">Закрытый</p><p className="mt-1 text-xs text-muted-foreground">По приглашениям</p></button>
-           <button type="button" onClick={() => setCreateVisibility("PUBLIC")} className={`rounded-xl border p-3 text-left ${createVisibility === "PUBLIC" ? "border-primary bg-primary/5 ring-1 ring-primary/20" : "hover:bg-muted/50"}`}><p className="text-sm font-medium">Открытый</p><p className="mt-1 text-xs text-muted-foreground">Вступление сразу</p></button>
-           <button type="button" onClick={() => setCreateVisibility("REQUEST")} className={`rounded-xl border p-3 text-left ${createVisibility === "REQUEST" ? "border-primary bg-primary/5 ring-1 ring-primary/20" : "hover:bg-muted/50"}`}><p className="text-sm font-medium">По заявке</p><p className="mt-1 text-xs text-muted-foreground">После одобрения</p></button>
-         </div><div className="mt-5 flex justify-end gap-2"><Button type="button" variant="outline" onClick={() => setShowCreate(false)}>Отмена</Button><Button type="submit" disabled={!createName.trim() || creating}>{creating ? "Создание…" : "Создать чат"}</Button></div></form></div>}
+      {showProfileSettings && (
+        <ProfileSettingsDialog
+          user={user}
+          name={profileName}
+          onNameChange={setProfileName}
+          saving={savingProfile}
+          uploadingAvatar={uploadingProfileAvatar}
+          onSubmit={saveProfileSettings}
+          onClose={() => setShowProfileSettings(false)}
+          onPickAvatar={() => profileAvatarInputRef.current?.click()}
+          onRemoveAvatar={removeProfileAvatar}
+        />
+      )}
+      {editingChat && (
+        <EditChatDialog
+          name={editChatName}
+          onNameChange={setEditChatName}
+          visibility={editChatVisibility}
+          onVisibilityChange={setEditChatVisibility}
+          saving={savingChat}
+          onSubmit={saveChatSettings}
+          onClose={() => setEditingChat(null)}
+        />
+      )}
+      {showCreate && (
+        <CreateChatDialog
+          name={createName}
+          onNameChange={setCreateName}
+          visibility={createVisibility}
+          onVisibilityChange={setCreateVisibility}
+          creating={creating}
+          onSubmit={createNewChat}
+          onClose={() => setShowCreate(false)}
+        />
+      )}
     </main>
   );
 }
 
-function SidebarTabButton({ active, onClick, icon, label, count }: { active: boolean; onClick: () => void; icon: React.ReactNode; label: string; count?: number }) {
-  return <button type="button" onClick={onClick} className={`relative flex flex-col items-center gap-1 rounded-lg px-1 py-2 text-[10px] font-medium transition-colors ${active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-muted"}`}>{icon}<span>{label}</span>{Boolean(count) && <span className="absolute right-2 top-1 rounded-full bg-primary px-1.5 py-0.5 text-[9px] text-primary-foreground">{count}</span>}</button>;
-}
-
-function ChatContextMenu({ chat, userId, onOpen, onEdit, onLeave, onDelete, onShare, children }: {
-  chat: ChatDto;
-  userId: number;
-  onOpen: () => void;
-  onEdit: () => void;
-  onLeave: () => void;
-  onDelete: () => void;
-  onShare: () => void;
-  children: React.ReactNode;
-}) {
-  const membership = chat.members.find((member) => member.userId === userId);
-  const canManage = membership?.role === "OWNER" || membership?.role === "ADMIN";
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelLongPress = () => { if (longPressTimer.current) clearTimeout(longPressTimer.current); longPressTimer.current = null; };
-  return <ContextMenu.Root>
-    <ContextMenu.Trigger asChild><div className="contents" onPointerDown={(event) => { if (event.pointerType === "touch") { cancelLongPress(); const trigger = event.currentTarget; const clientX = event.clientX; const clientY = event.clientY; longPressTimer.current = setTimeout(() => { trigger.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX, clientY })); }, 550); } }} onPointerUp={cancelLongPress} onPointerLeave={cancelLongPress} onPointerCancel={cancelLongPress}>{children}</div></ContextMenu.Trigger>
-    <ContextMenu.Portal>
-      <ContextMenu.Content className="z-[120] min-w-52 overflow-hidden rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-xl outline-none">
-        <ContextMenu.Item onSelect={onOpen} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none focus:bg-accent"><MessageCircle className="size-4" />Открыть чат</ContextMenu.Item>
-        {chat.kind === "GROUP" && <ContextMenu.Item onSelect={onShare} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none focus:bg-accent"><Share2 className="size-4" />Поделиться приглашением</ContextMenu.Item>}
-        {canManage && chat.kind === "GROUP" && <ContextMenu.Item onSelect={onEdit} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none focus:bg-accent"><Pencil className="size-4" />Настроить чат</ContextMenu.Item>}
-        <ContextMenu.Separator className="my-1 h-px bg-border" />
-        {membership?.role === "OWNER" ? <ContextMenu.Item onSelect={onDelete} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive outline-none focus:bg-destructive/10"><Trash2 className="size-4" />Удалить чат</ContextMenu.Item> : <ContextMenu.Item onSelect={onLeave} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive outline-none focus:bg-destructive/10"><LogOut className="size-4" />Покинуть чат</ContextMenu.Item>}
-      </ContextMenu.Content>
-    </ContextMenu.Portal>
-  </ContextMenu.Root>;
-}
-
-function UserContextMenu({
-  isFriend,
-  canAddFriend = false,
-  onMessage,
-  onAddFriend,
-  onRemoveFriend,
-  children,
-}: {
-  isFriend: boolean;
-  canAddFriend?: boolean;
-  onMessage?: () => void;
-  onAddFriend?: () => void;
-  onRemoveFriend?: () => void;
-  children: React.ReactNode;
-}) {
-  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelLongPress = () => {
-    if (longPressTimer.current) clearTimeout(longPressTimer.current);
-    longPressTimer.current = null;
-  };
-
-  return <ContextMenu.Root>
-    <ContextMenu.Trigger asChild>
-      <div
-        className="contents"
-        onPointerDown={(event) => {
-          if (event.pointerType !== "touch") return;
-          cancelLongPress();
-          const trigger = event.currentTarget;
-          const clientX = event.clientX;
-          const clientY = event.clientY;
-          longPressTimer.current = setTimeout(() => {
-            trigger.dispatchEvent(new MouseEvent("contextmenu", {
-              bubbles: true,
-              cancelable: true,
-              clientX,
-              clientY,
-            }));
-          }, 500);
-        }}
-        onPointerUp={cancelLongPress}
-        onPointerLeave={cancelLongPress}
-        onPointerCancel={cancelLongPress}
-      >
-        {children}
-      </div>
-    </ContextMenu.Trigger>
-    <ContextMenu.Portal>
-      <ContextMenu.Content className="z-[120] min-w-52 overflow-hidden rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-xl outline-none">
-        {isFriend && onMessage && <ContextMenu.Item onSelect={onMessage} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none focus:bg-accent"><MessageCircle className="size-4" />Написать сообщение</ContextMenu.Item>}
-        {canAddFriend && onAddFriend && <ContextMenu.Item onSelect={onAddFriend} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none focus:bg-accent"><UserPlus className="size-4" />Добавить в друзья</ContextMenu.Item>}
-        {isFriend && onRemoveFriend && <ContextMenu.Item onSelect={onRemoveFriend} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive outline-none focus:bg-destructive/10"><Users className="size-4" />Удалить из друзей</ContextMenu.Item>}
-      </ContextMenu.Content>
-    </ContextMenu.Portal>
-  </ContextMenu.Root>;
-}
-
-function ChatRow({ chat, userId, active, onClick }: { chat: ChatDto; userId: number; active: boolean; onClick: () => void }) {
-  const last = chat.messages?.[0];
-  const title = getChatTitle(chat, userId);
-  const preview = !last
-    ? `${chat.memberCount ?? chat.members.length} участников`
-    : last.isSystem
-      ? last.text || "Изменился состав участников"
-      : `${last.from.name}: ${last.text || (last.attachments.length ? "Вложение" : "Сообщение")}`;
-  const avatar = chat.kind === "DIRECT" ? chat.members.find((member) => member.userId !== userId)?.user.avatar ?? null : chat.icon;
-  return <button type="button" onClick={onClick} className={`mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition-colors ${active ? "bg-primary/10" : "hover:bg-muted"}`}><AvatarImage attachment={avatar} label={title} sizeClassName="size-11" /><div className="min-w-0 flex-1"><div className="flex items-center justify-between gap-2"><p className={`truncate text-sm font-medium ${active ? "text-primary" : ""}`}>{title}</p><span className="shrink-0 text-[10px] text-muted-foreground">{last ? formatTime(last.createdAt) : ""}</span></div><p className="mt-1 truncate text-xs text-muted-foreground">{preview}</p></div></button>;
-}
-
-function getChatTitle(chat: ChatDto, userId: number) {
-  if (chat.kind === "DIRECT") return chat.members.find((member) => member.userId !== userId)?.user.name || chat.name || "Личный диалог";
-  return chat.name || "Без названия";
-}
-
-function AvatarImage({ attachment, label, sizeClassName = "size-9", rounded = "rounded-full" }: { attachment: AttachmentDto | null | undefined; label: string; sizeClassName?: string; rounded?: string }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => setFailed(false), [attachment?.id]);
-  return <div className={`flex ${sizeClassName} shrink-0 items-center justify-center overflow-hidden ${rounded} bg-muted text-sm font-semibold text-muted-foreground`}>
-    {attachment && !failed ? <img src={`/api/attachments/${attachment.id}`} alt={`Аватар: ${label}`} className="size-full object-cover" onError={() => setFailed(true)} /> : label.trim().slice(0, 1).toUpperCase() || <Users className="size-5" />}
-  </div>;
-}
-
-function UserLine({ name, subtitle, status, avatar }: { name: string; subtitle: string; status: UserDto["status"]; avatar?: AttachmentDto | null }) {
-  return <div className="flex min-w-0 items-center gap-2"><div className="relative shrink-0"><AvatarImage attachment={avatar} label={name} sizeClassName="size-8" /><span className={`absolute bottom-0 right-0 size-2.5 rounded-full border-2 border-card ${status === "ONLINE" ? "bg-emerald-500" : status === "AWAY" ? "bg-amber-400" : "bg-zinc-400"}`} /></div><div className="min-w-0"><p className="truncate text-xs font-medium">{name}</p><p className="truncate text-[10px] text-muted-foreground">{subtitle}</p></div></div>;
-}
-
-function MessageBubble({
-  message,
-  chatId,
-  own,
-  currentUserId,
-  onSave,
-  onDelete,
-  onReact,
-  onActivity,
-  onError,
-}: {
-  message: MessageDto;
-  chatId: number;
-  own: boolean;
-  currentUserId: number;
-  onSave: (messageId: number, text: string, attachments: number[]) => Promise<boolean>;
-  onDelete: (messageId: number) => void;
-  onReact: (messageId: number, emoji: string) => void;
-  onActivity: (activity: ChatActivityKind) => void;
-  onError: (message: string) => void;
-}) {
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(message.text);
-  const [saving, setSaving] = useState(false);
-  const [editAttachments, setEditAttachments] = useState<AttachmentDto[]>(message.attachments);
-  const [newAttachmentIds, setNewAttachmentIds] = useState<number[]>([]);
-  const [uploadingEditAttachment, setUploadingEditAttachment] = useState(false);
-  const editFileRef = useRef<HTMLInputElement>(null);
-  const reactionGroups = message.reactions.reduce<Array<{ emoji: string; count: number; selected: boolean }>>((groups, reaction) => {
-    const group = groups.find((item) => item.emoji === reaction.emoji);
-    if (group) {
-      group.count += 1;
-      group.selected ||= reaction.userId === currentUserId;
-    } else {
-      groups.push({ emoji: reaction.emoji, count: 1, selected: reaction.userId === currentUserId });
-    }
-    return groups;
-  }, []);
-
-  useEffect(() => {
-    if (!editing) {
-      setDraft(message.text);
-      setEditAttachments(message.attachments);
-      setNewAttachmentIds([]);
-    }
-  }, [editing, message.text, message.attachments]);
-
-  async function submitEdit(event: FormEvent) {
-    event.preventDefault();
-    setSaving(true);
-    const saved = await onSave(message.id, draft, editAttachments.map((attachment) => attachment.id));
-    setSaving(false);
-    if (saved) setEditing(false);
-  }
-
-  async function addEditAttachments(files: FileList | null) {
-    if (!files?.length || uploadingEditAttachment) return;
-    setUploadingEditAttachment(true);
-    onActivity("choosing_attachment");
-    try {
-      for (const file of Array.from(files)) {
-        if (editAttachments.length >= 10) break;
-        const result = await apiUploadAttachment(chatId, file);
-        setEditAttachments((current) => [...current, result.attachment]);
-        setNewAttachmentIds((current) => [...current, result.attachment.id]);
-      }
-    } catch (error) {
-      onError(error instanceof Error ? error.message : "Не удалось загрузить вложение");
-    } finally {
-      setUploadingEditAttachment(false);
-      onActivity("idle");
-    }
-  }
-
-  async function cancelEditing() {
-    await Promise.allSettled(newAttachmentIds.map((id) => apiDeleteAttachment(id)));
-    setEditing(false);
-  }
-
-  const edited = Boolean(message.editedAt);
-
-  if (message.isSystem && message.systemEvent) {
-    const event = message.systemEvent;
-    const fallbackText = event.kind === "MEMBER_ADDED"
-      ? event.actorId === event.targetId ? `${event.targetName} присоединился к чату` : `${event.actorName} добавил(а) ${event.targetName} в чат`
-      : event.kind === "MEMBER_LEFT"
-        ? `${event.targetName} покинул(а) чат`
-        : `${event.actorName} удалил(а) ${event.targetName} из чата`;
-    return <div className="py-1 text-center"><span className="inline-block rounded-full bg-muted/70 px-3 py-1 text-[11px] text-muted-foreground">{message.text || fallbackText}</span></div>;
-  }
-
-  return (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger asChild>
-        <div className={`flex ${own ? "justify-end" : "justify-start"}`}>
-          <div className={`max-w-[85%] rounded-2xl px-4 py-2.5 sm:max-w-[72%] ${own ? "rounded-br-md bg-primary text-primary-foreground" : "rounded-bl-md border bg-card"}`}>
-        <div className="mb-1 flex items-center justify-between gap-3">
-          {!own && <div className="flex min-w-0 items-center gap-1.5"><AvatarImage attachment={message.from.avatar} label={message.from.name} sizeClassName="size-5" /><p className="truncate pt-0.5 text-[11px] font-semibold text-primary">{message.from.name}</p></div>}
-          <div className="ml-auto" />
-        </div>
-        {editing ? (
-          <form onSubmit={submitEdit} className="min-w-52 space-y-2">
-            <textarea autoFocus value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={10000} rows={Math.min(5, Math.max(2, draft.split("\n").length))} className="w-full resize-y rounded-lg border border-current/20 bg-background/10 p-2 text-sm text-inherit outline-none" />
-            <div className="space-y-1.5">
-              {editAttachments.map((attachment) => <div key={attachment.id} className="flex items-center justify-between gap-2 rounded-md bg-background/10 px-2 py-1 text-xs"><span className="truncate">{attachment.fileName}</span><button type="button" aria-label="Убрать вложение" onClick={() => { setEditAttachments((current) => current.filter((item) => item.id !== attachment.id)); if (newAttachmentIds.includes(attachment.id)) { void apiDeleteAttachment(attachment.id); setNewAttachmentIds((current) => current.filter((id) => id !== attachment.id)); } }} className="shrink-0 rounded p-1 hover:bg-black/10"><X className="size-3" /></button></div>)}
-              <input ref={editFileRef} type="file" multiple className="hidden" accept="image/*,video/*,audio/*,.pdf,.txt,.zip,.doc,.docx,.xls,.xlsx,.ppt,.pptx" onChange={(event) => { void addEditAttachments(event.target.files); event.target.value = ""; }} />
-              <button type="button" disabled={uploadingEditAttachment || editAttachments.length >= 10} onClick={() => { onActivity("choosing_attachment"); const handleFocus = () => window.setTimeout(() => onActivity("idle"), 250); window.addEventListener("focus", handleFocus, { once: true }); editFileRef.current?.click(); }} className="rounded-md px-2 py-1 text-xs hover:bg-black/10 disabled:opacity-50"><Paperclip className="mr-1 inline size-3" />{uploadingEditAttachment ? "Загрузка…" : "Добавить вложения"}</button>
-            </div>
-            <div className="flex justify-end gap-1">
-              <button type="button" className="rounded-md px-2 py-1 text-xs hover:bg-black/10" onClick={() => void cancelEditing()}>Отмена</button>
-              <button type="submit" disabled={saving || uploadingEditAttachment || (!draft.trim() && !editAttachments.length)} className="flex items-center gap-1 rounded-md bg-black/10 px-2 py-1 text-xs disabled:opacity-50"><Check className="size-3" />Сохранить</button>
-            </div>
-          </form>
-        ) : (
-          <>
-            {message.text && <p className="whitespace-pre-wrap break-words text-sm leading-6">{message.text}</p>}
-            {message.attachments.map((attachment) => <MessageAttachment key={attachment.id} attachment={attachment} />)}
-          </>
-        )}
-        {reactionGroups.length > 0 && <div className="mt-2 flex flex-wrap gap-1.5">
-          {reactionGroups.map((reaction) => <button key={reaction.emoji} type="button" aria-label={`${reaction.emoji}, ${reaction.count} реакций`} aria-pressed={reaction.selected} onClick={() => onReact(message.id, reaction.emoji)} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${reaction.selected ? "border-primary/60 bg-primary/15" : "border-current/15 bg-background/10"}`}><span>{reaction.emoji}</span><span>{reaction.count}</span></button>)}
-        </div>}
-        <div className={`mt-1 flex items-center justify-end gap-1 text-[9px] ${own ? "text-primary-foreground/70" : "text-muted-foreground"}`}>
-          {edited && <span>изменено ·</span>}
-          <span>{formatTime(message.createdAt)}</span>
-          {own && <CheckCheck className={`size-3 ${message.seenBy.some((reader) => reader.id !== currentUserId) ? "text-sky-300" : ""}`} />}
-        </div>
-          </div>
-        </div>
-      </ContextMenu.Trigger>
-      <ContextMenu.Portal>
-        <ContextMenu.Content className="z-[120] min-w-48 overflow-hidden rounded-xl border bg-popover p-1.5 text-popover-foreground shadow-xl outline-none">
-          {own && !editing && <ContextMenu.Item onSelect={() => setEditing(true)} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm outline-none focus:bg-accent"><Pencil className="size-4" />Редактировать</ContextMenu.Item>}
-          {own && <ContextMenu.Item onSelect={() => onDelete(message.id)} className="flex cursor-default items-center gap-2 rounded-lg px-3 py-2 text-sm text-destructive outline-none focus:bg-destructive/10"><Trash2 className="size-4" />Удалить сообщение</ContextMenu.Item>}
-          <ContextMenu.Sub onOpenChange={(open) => onActivity(open ? "choosing_emoji" : "idle")}>
-            <ContextMenu.SubTrigger className="flex cursor-default items-center justify-between rounded-lg px-3 py-2 text-sm outline-none focus:bg-accent">Добавить реакцию <span>›</span></ContextMenu.SubTrigger>
-            <ContextMenu.Portal>
-              <ContextMenu.SubContent className="z-[130] grid max-h-[min(60dvh,16rem)] w-[min(16rem,calc(100vw-1rem))] grid-cols-8 gap-1 overflow-y-auto overscroll-contain rounded-xl border bg-popover p-2 text-popover-foreground shadow-xl">
-                {EMOJI_LIST.map((emoji) => <ContextMenu.Item key={emoji} onSelect={() => onReact(message.id, emoji)} className="flex size-7 cursor-default items-center justify-center rounded-md text-lg outline-none focus:bg-accent">{emoji}</ContextMenu.Item>)}
-              </ContextMenu.SubContent>
-            </ContextMenu.Portal>
-          </ContextMenu.Sub>
-        </ContextMenu.Content>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
-  );
-}
-
-function EmojiPicker({
-  align,
-  onSelect,
-  onOpenChange,
-  buttonClassName = "rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground",
-  iconClassName = "size-4",
-}: {
-  align: "start" | "end";
-  onSelect: (emoji: string) => void;
-  onOpenChange?: (open: boolean) => void;
-  buttonClassName?: string;
-  iconClassName?: string;
-}) {
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
-  const [mounted, setMounted] = useState(false);
-  const [position, setPosition] = useState({ top: 8, left: 8, width: 280, height: 240 });
-
-  useEffect(() => setMounted(true), []);
-
-  const updatePosition = useCallback(() => {
-    const trigger = triggerRef.current;
-    if (!trigger) return;
-
-    const bounds = trigger.getBoundingClientRect();
-    const viewport = window.visualViewport;
-    const viewportLeft = viewport?.offsetLeft ?? 0;
-    const viewportTop = viewport?.offsetTop ?? 0;
-    const viewportWidth = viewport?.width ?? window.innerWidth;
-    const viewportHeight = viewport?.height ?? window.innerHeight;
-    const inset = 8;
-    const width = Math.max(1, Math.min(304, viewportWidth - inset * 2));
-    const height = Math.max(1, Math.min(280, viewportHeight - inset * 2));
-    const minLeft = viewportLeft + inset;
-    const maxLeft = viewportLeft + viewportWidth - width - inset;
-    const preferredLeft = align === "end" ? bounds.right - width : bounds.left;
-    const left = Math.max(minLeft, Math.min(maxLeft, preferredLeft));
-    const spaceAbove = bounds.top - (viewportTop + inset);
-    const spaceBelow = viewportTop + viewportHeight - inset - bounds.bottom;
-    const placeAbove = spaceAbove >= Math.min(height, 180) || spaceAbove > spaceBelow;
-    const top = placeAbove
-      ? Math.max(viewportTop + inset, bounds.top - height - inset)
-      : Math.min(viewportTop + viewportHeight - height - inset, bounds.bottom + inset);
-
-    setPosition({ top, left, width, height });
-  }, [align]);
-
-  const setPickerOpen = useCallback((next: boolean) => {
-    setOpen(next);
-    onOpenChange?.(next);
-  }, [onOpenChange]);
-
-  useEffect(() => {
-    if (!open) return;
-
-    updatePosition();
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as Node;
-      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) return;
-      setPickerOpen(false);
-    };
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPickerOpen(false);
-    };
-
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
-    window.visualViewport?.addEventListener("resize", updatePosition);
-    window.visualViewport?.addEventListener("scroll", updatePosition);
-
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
-      window.visualViewport?.removeEventListener("resize", updatePosition);
-      window.visualViewport?.removeEventListener("scroll", updatePosition);
-    };
-  }, [open, updatePosition, setPickerOpen]);
-
-  const menu = open && mounted ? createPortal(
-    <div
-      ref={menuRef}
-      style={{ position: "fixed", top: position.top, left: position.left, width: position.width, height: position.height, maxHeight: "calc(100dvh - 16px)", paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
-      className="z-[100] grid grid-cols-8 gap-1 overflow-y-auto overscroll-contain rounded-xl border bg-card p-3 text-foreground shadow-xl"
-    >
-      {EMOJI_LIST.map((emoji) => (
-        <button
-          key={emoji}
-          type="button"
-          className="rounded-md p-1.5 text-xl hover:bg-muted"
-          onClick={() => {
-            setPickerOpen(false);
-            onSelect(emoji);
-          }}
-        >
-          {emoji}
-        </button>
-      ))}
-    </div>,
-    document.body,
-  ) : null;
-
-  return (
-    <>
-      <button
-        ref={triggerRef}
-        type="button"
-        title="Добавить эмодзи"
-        aria-label="Добавить эмодзи"
-        aria-expanded={open}
-        className={buttonClassName}
-        onClick={() => {
-          if (!open) updatePosition();
-          setPickerOpen(!open);
-        }}
-      >
-        <Smile className={iconClassName} />
-      </button>
-      {menu}
-    </>
-  );
-}
-
-function MessageAttachment({ attachment }: { attachment: AttachmentDto }) {
-  const url = `/api/attachments/${attachment.id}`;
-  if (attachment.mimeType.startsWith("image/")) {
-    return <a href={url} target="_blank" rel="noreferrer" className="mt-2 block overflow-hidden rounded-xl">
-      <img src={url} alt={attachment.fileName} className="max-h-80 max-w-full rounded-xl object-contain" />
-    </a>;
-  }
-  if (attachment.mimeType.startsWith("video/")) {
-    return <video className="mt-2 max-h-80 max-w-full rounded-xl" controls preload="metadata" src={url} />;
-  }
-  if (attachment.mimeType.startsWith("audio/")) {
-    return <div className="mt-2 min-w-56 rounded-lg bg-background/40 p-2"><p className="mb-2 truncate text-xs">{attachment.fileName}</p><audio className="max-w-full" controls preload="metadata" src={url} /></div>;
-  }
-  return <a href={url} download={attachment.fileName} className="mt-2 flex items-center gap-2 rounded-lg border border-current/20 px-3 py-2 text-xs underline-offset-2 hover:underline"><FileText className="size-4 shrink-0" /><span className="max-w-56 truncate">{attachment.fileName}</span><span className="text-[10px] opacity-70">{formatFileSize(attachment.fileSize)}</span></a>;
-}
-
-function EmptyState({ title, text }: { title: string; text: string }) {
-  return <div className="flex flex-col items-center px-5 py-12 text-center"><div className="mb-3 flex size-11 items-center justify-center rounded-xl bg-muted"><CircleHelp className="size-5 text-muted-foreground" /></div><p className="text-sm font-medium">{title}</p><p className="mt-1 max-w-[220px] text-xs leading-5 text-muted-foreground">{text}</p></div>;
-}
-
-function formatTime(value: string | Date) {
-  const date = new Date(value);
-  return date.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
-}
-
-function formatFileSize(bytes: number) {
-  if (bytes < 1024) return `${bytes} Б`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} МБ`;
-}
